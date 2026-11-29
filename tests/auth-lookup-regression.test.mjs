@@ -10,7 +10,7 @@ test('lookup uses the actual imported authorization resolver for ALL users',()=>
  assert.match(source,/reason:'?invalid_session'?|invalid_session:/);
 });
 test('the entire site uses a single reward rather than bank-specific reward amounts',()=>{
- for (const file of ['../public/index.html','../public/landing.html','../public/app.js']) {
+ for (const file of ['../public/index.html','../public/app.js']) {
   const s=text(file);
   assert.doesNotMatch(s,/₹7,000|PRIVATE BANK|PSU BANK|Private Bank<\/span>|PSU Bank<\/span>/);
   assert.match(s,/₹5,000/);

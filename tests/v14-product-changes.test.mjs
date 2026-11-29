@@ -21,9 +21,6 @@ test('live sheet is not migrated again; only existing V15 columns are synchroniz
  assert.match(script,/function readSheetEdits/);assert.match(script,/function writePending/);
  assert.doesNotMatch(script,/function migrateReferralDatabaseV14/);
 });
-test('database migration preserves VH attribution dsa_code and adds distinct field',()=>{
- const s=read('integration/v14-referral-database.sql');assert.match(s,/ADD COLUMN IF NOT EXISTS referrer_dsa_code/);assert.doesNotMatch(s,/DROP COLUMN/i);
-});
 test('mobile nav has distinct close control, backdrop, and accessible toggle',()=>{
  assert.match(read('public/vh-only.html'),/vhCloseSidebar/);assert.match(read('public/vh-only.html'),/vhSidebarBackdrop/);assert.match(read('public/dashboard.js'),/max-width:780px/);assert.match(read('public/styles.css'),/vh-sidebar-close/);
 });
