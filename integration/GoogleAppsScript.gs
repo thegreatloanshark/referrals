@@ -87,3 +87,23 @@ function installVerticalHeadSync(){
  ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()==='syncVerticalHeads').forEach(t=>ScriptApp.deleteTrigger(t));
  ScriptApp.newTrigger('syncVerticalHeads').timeBased().everyMinutes(5).create();
 }
+// Read-only helper: run manually to list Vertical Heads rows that would stop syncVerticalHeads.
+function checkVerticalHeads(){
+ const sh=spreadsheet().getSheetByName('Vertical Heads');if(!sh)throw Error('Vertical Heads tab missing');
+ const rows=directoryRows(sh),codes={},emails={};let bad=0;
+ rows.forEach((r,i)=>{
+  const [name,mobile,email,dsa,,role]=r.map(x=>String(x).trim());const row=i+2,p=[];
+  if(![name,mobile,email,dsa,role].some(Boolean))return;
+  if(!dsa){Logger.log('Row '+row+': no DSA Code, will show Pending');return;}
+  if(!name||name.length>180)p.push('A Name is blank');
+  if(!/^\d{10}$/.test(mobile))p.push('B Number must be exactly 10 digits (is "'+mobile+'")');
+  const e=email.toLowerCase();
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))p.push('C Email is not valid');
+  else if(emails[e])p.push('C Email duplicates row '+emails[e]);else emails[e]=row;
+  if(!/^DSA\d{5,20}$/.test(dsa))p.push('D DSA Code must be DSA + digits (is "'+dsa+'")');
+  else if(codes[dsa])p.push('D DSA Code duplicates row '+codes[dsa]);else codes[dsa]=row;
+  if(!['','VH','Super Admin'].includes(role))p.push('F Access Role must be VH, Super Admin or blank (is "'+role+'")');
+  if(p.length){bad++;Logger.log('Row '+row+': '+p.join('; '));}
+ });
+ Logger.log(bad?bad+' row(s) need fixing':'All rows OK');
+}
