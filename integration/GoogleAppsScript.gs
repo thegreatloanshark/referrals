@@ -58,6 +58,8 @@ function installReferralSync(){ScriptApp.getProjectTriggers().filter(t=>t.getHan
 // The live Database worksheet is already migrated. No schema-altering action is provided here.
 
 // V16: independent directory trigger; existing lead sync stays unchanged.
+// Rows with missing or invalid details are never sent to the server: they show Pending
+// (no access) in column E, while every valid row keeps syncing.
 const VH_HEADERS=['Name','Number','Email','DSA Code','Live Status','Access Role'];
 function directoryRows(sh){
  const h=sh.getRange(1,1,1,6).getDisplayValues()[0];
@@ -65,21 +67,44 @@ function directoryRows(sh){
  const n=sh.getLastRow()-1;if(n<1||n>500)throw Error('Invalid directory range');
  return sh.getRange(2,1,n,6).getDisplayValues();
 }
+function vhHasData(r){return [r[0],r[1],r[2],r[3],r[5]].some(x=>String(x).trim());}
+// Accepts 98765 43210, 98765-43210, +91 9876543210, 09876543210 -> 9876543210.
+function vhMobile(v){let d=String(v).replace(/[\s\-().]/g,'');if(/^\+91\d{10}$/.test(d))d=d.slice(3);else if(/^0\d{10}$/.test(d))d=d.slice(1);return d;}
+// Returns {problems, rows}: problems maps sheet row number -> list of reasons; rows are the valid rows to sync.
+function vhValidate(all){
+ const problems={},rows=[],seenCode={},seenEmail={},add=(row,msg)=>(problems[row]=problems[row]||[]).push(msg);
+ const parsed=all.map((r,i)=>{const row=i+2;if(!vhHasData(r))return null;
+  const name=String(r[0]).trim(),mobile=vhMobile(r[1]),email=String(r[2]).trim().toLowerCase(),dsaCode=String(r[3]).trim(),role=String(r[5]).trim();
+  if(!name||name.length>180)add(row,'A Name is missing');
+  if(!/^\d{10}$/.test(mobile))add(row,'B Number must be 10 digits');
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254)add(row,'C Email is missing or invalid');
+  if(!/^DSA\d{5,20}$/.test(dsaCode))add(row,'D DSA Code is missing or not DSA + digits');
+  if(!['','VH','Super Admin'].includes(role))add(row,'F Access Role must be VH, Super Admin or blank');
+  if(dsaCode)(seenCode[dsaCode]=seenCode[dsaCode]||[]).push(row);
+  if(email)(seenEmail[email]=seenEmail[email]||[]).push(row);
+  return {row,name,mobile,email,dsaCode,role};});
+ // Duplicates: no row in the group gets access until the Sheet is corrected.
+ Object.values(seenCode).filter(g=>g.length>1).forEach(g=>g.forEach(row=>add(row,'D DSA Code repeated in rows '+g.join(', '))));
+ Object.values(seenEmail).filter(g=>g.length>1).forEach(g=>g.forEach(row=>add(row,'C Email repeated in rows '+g.join(', '))));
+ parsed.forEach(p=>{if(p&&!problems[p.row])rows.push(p);});
+ return {problems,rows};
+}
 function syncVerticalHeads(){
  const lock=LockService.getScriptLock();if(!lock.tryLock(10000))return;
  try{
   const sh=spreadsheet().getSheetByName('Vertical Heads');if(!sh)throw Error('Vertical Heads tab missing');
-  const hasData=r=>[r[0],r[1],r[2],r[3],r[5]].some(x=>x.trim());
-  const noCode=r=>!r[3].trim(); // Rows without a DSA Code are not synced and show Pending (no access).
-  const before=directoryRows(sh);const rows=before.filter(r=>hasData(r)&&!noCode(r)).map(r=>({name:r[0],mobile:r[1],email:r[2],dsaCode:r[3],role:r[5]}));
+  const before=directoryRows(sh);const {problems,rows}=vhValidate(before);
   let statuses=new Map();
-  if(rows.length){const result=api('directory_sync',{rows});if(!result.ok||result.statuses.length!==rows.length)throw Error('Incomplete directory response');
+  if(rows.length){const payload=rows.map(p=>({name:p.name,mobile:p.mobile,email:p.email,dsaCode:p.dsaCode,role:p.role}));
+   const result=api('directory_sync',{rows:payload});if(!result.ok||result.statuses.length!==payload.length)throw Error('Incomplete directory response');
    statuses=new Map(result.statuses.map(r=>[r.dsaCode,r]));}
   // Do not write statuses into changed/reordered rows while the request was in flight.
   const current=directoryRows(sh);const identity=r=>JSON.stringify([r[0],r[1],r[2],r[3],r[5]]);
   if(current.length!==before.length||current.some((r,i)=>identity(r)!==identity(before[i])))throw Error('Directory edited during sync. Retry.');
-  const values=current.map(r=>{if(!hasData(r))return [''];if(noCode(r))return ['Pending'];const v=statuses.get(r[3].trim());return [v&&v.email===r[2].trim().toLowerCase()?v.status:''];});
+  const values=current.map((r,i)=>{if(!vhHasData(r))return [''];if(problems[i+2])return ['Pending'];
+   const v=statuses.get(String(r[3]).trim());return [v&&v.email===String(r[2]).trim().toLowerCase()?v.status:'Pending'];});
   sh.getRange(2,5,values.length,1).setValues(values);
+  const skipped=Object.keys(problems);if(skipped.length)Logger.log('Pending due to missing/invalid details: rows '+skipped.join(', ')+'. Run checkVerticalHeads for reasons.');
  }finally{lock.releaseLock();}
 }
 function installVerticalHeadSync(){
@@ -87,23 +112,10 @@ function installVerticalHeadSync(){
  ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()==='syncVerticalHeads').forEach(t=>ScriptApp.deleteTrigger(t));
  ScriptApp.newTrigger('syncVerticalHeads').timeBased().everyMinutes(5).create();
 }
-// Read-only helper: run manually to list Vertical Heads rows that would stop syncVerticalHeads.
+// Read-only helper: lists rows that will show Pending because of missing/invalid details, and why.
 function checkVerticalHeads(){
  const sh=spreadsheet().getSheetByName('Vertical Heads');if(!sh)throw Error('Vertical Heads tab missing');
- const rows=directoryRows(sh),codes={},emails={};let bad=0;
- rows.forEach((r,i)=>{
-  const [name,mobile,email,dsa,,role]=r.map(x=>String(x).trim());const row=i+2,p=[];
-  if(![name,mobile,email,dsa,role].some(Boolean))return;
-  if(!dsa){Logger.log('Row '+row+': no DSA Code, will show Pending');return;}
-  if(!name||name.length>180)p.push('A Name is blank');
-  if(!/^\d{10}$/.test(mobile))p.push('B Number must be exactly 10 digits (is "'+mobile+'")');
-  const e=email.toLowerCase();
-  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))p.push('C Email is not valid');
-  else if(emails[e])p.push('C Email duplicates row '+emails[e]);else emails[e]=row;
-  if(!/^DSA\d{5,20}$/.test(dsa))p.push('D DSA Code must be DSA + digits (is "'+dsa+'")');
-  else if(codes[dsa])p.push('D DSA Code duplicates row '+codes[dsa]);else codes[dsa]=row;
-  if(!['','VH','Super Admin'].includes(role))p.push('F Access Role must be VH, Super Admin or blank (is "'+role+'")');
-  if(p.length){bad++;Logger.log('Row '+row+': '+p.join('; '));}
- });
- Logger.log(bad?bad+' row(s) need fixing':'All rows OK');
+ const {problems,rows}=vhValidate(directoryRows(sh));const bad=Object.keys(problems);
+ bad.forEach(row=>Logger.log('Row '+row+': '+problems[row].join('; ')));
+ Logger.log(rows.length+' row(s) OK and syncing; '+bad.length+' row(s) Pending until fixed.');
 }
