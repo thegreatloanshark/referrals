@@ -69,13 +69,16 @@ function syncVerticalHeads(){
  const lock=LockService.getScriptLock();if(!lock.tryLock(10000))return;
  try{
   const sh=spreadsheet().getSheetByName('Vertical Heads');if(!sh)throw Error('Vertical Heads tab missing');
-  const before=directoryRows(sh);const rows=before.filter(r=>[r[0],r[1],r[2],r[3],r[5]].some(x=>x.trim())).map(r=>({name:r[0],mobile:r[1],email:r[2],dsaCode:r[3],role:r[5]}));
-  const result=api('directory_sync',{rows});if(!result.ok||result.statuses.length!==rows.length)throw Error('Incomplete directory response');
-  const statuses=new Map(result.statuses.map(r=>[r.dsaCode,r]));
+  const hasData=r=>[r[0],r[1],r[2],r[3],r[5]].some(x=>x.trim());
+  const noCode=r=>!r[3].trim(); // Rows without a DSA Code are not synced and show Pending (no access).
+  const before=directoryRows(sh);const rows=before.filter(r=>hasData(r)&&!noCode(r)).map(r=>({name:r[0],mobile:r[1],email:r[2],dsaCode:r[3],role:r[5]}));
+  let statuses=new Map();
+  if(rows.length){const result=api('directory_sync',{rows});if(!result.ok||result.statuses.length!==rows.length)throw Error('Incomplete directory response');
+   statuses=new Map(result.statuses.map(r=>[r.dsaCode,r]));}
   // Do not write statuses into changed/reordered rows while the request was in flight.
   const current=directoryRows(sh);const identity=r=>JSON.stringify([r[0],r[1],r[2],r[3],r[5]]);
   if(current.length!==before.length||current.some((r,i)=>identity(r)!==identity(before[i])))throw Error('Directory edited during sync. Retry.');
-  const values=current.map(r=>{const v=statuses.get(r[3].trim());return [v&&v.email===r[2].trim().toLowerCase()?v.status:''];});
+  const values=current.map(r=>{if(!hasData(r))return [''];if(noCode(r))return ['Pending'];const v=statuses.get(r[3].trim());return [v&&v.email===r[2].trim().toLowerCase()?v.status:''];});
   sh.getRange(2,5,values.length,1).setValues(values);
  }finally{lock.releaseLock();}
 }
