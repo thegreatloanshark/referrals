@@ -28,7 +28,8 @@ function fingerprint(v){return Utilities.computeDigest(Utilities.DigestAlgorithm
 function readSheetEdits(sh,h){
  const n=sh.getLastRow()-1;if(n<=0)return;const rows=sh.getRange(2,1,n,h.length).getDisplayValues();
  const props=PropertiesService.getScriptProperties();const col=Object.fromEntries(h.map((k,i)=>[k,i]));
- for(const row of rows){const id=row[col['Lead ID']];if(!/^[0-9a-f-]{36}$/i.test(id))continue;
+ rows.forEach((row,i)=>{const id=row[col['Lead ID']];if(!/^[0-9a-f-]{36}$/i.test(id))return;
+  try{
   const status=row[col['Lead Status']].trim(),firstStatus=row[col['First File Status']].trim(),payout=row[col['Referral Payout Generated']].trim();
   if(status&&!STAGES.includes(status))throw Error('Invalid Lead Status for '+id);
   if(firstStatus&&!FILE_STATUSES.includes(firstStatus))throw Error('Invalid First File Status for '+id);
@@ -37,9 +38,10 @@ function readSheetEdits(sh,h){
   const data={};if(status)data.leadStatus=status;if(firstStatus)data.firstFileStatus=firstStatus;
   if(payout)data.referralPayoutGenerated=payout;
   if(amount)data.firstFileAmount=amount;
-  const hash=fingerprint(data),k='v15entry_'+id;if(props.getProperty(k)===hash)continue;
+  const hash=fingerprint(data),k='v15entry_'+id;if(props.getProperty(k)===hash)return;
   api('update',Object.assign({leadId:id},data));props.setProperty(k,hash);
- }
+  }catch(e){console.log('Row '+(i+2)+' (Lead '+id.slice(0,8)+'): edit not saved, will retry next run: '+e.message);}
+ });
 }
 function writePending(sh,h){
  const pending=api('pull',{}).rows||[],n=sh.getLastRow()-1;
@@ -52,7 +54,40 @@ function writePending(sh,h){
   api('ack',{leadId:lead.id,version:item.version});
  }
 }
-function syncReferrals(){const lock=LockService.getScriptLock();if(!lock.tryLock(10000))return;try{const sh=sheet(),h=headers(sh);readSheetEdits(sh,h);writePending(sh,h);}finally{lock.releaseLock();}}
+// Keep the Database tab identical to Supabase (Supabase is the source of truth for leads):
+// re-add deleted lead rows, restore drifted lead details, fill blank operator columns,
+// and report (never delete) rows whose Lead ID is unknown or repeated.
+const OPERATOR_COLUMNS=new Set(['Lead Status','First File Amount (INR)','First File Status','Referral Payout Generated']);
+const SET_ONCE_COLUMNS=new Set(['Last Updated','Created At']); // timestamps: only filled when blank, to avoid date-format churn
+function allLeads(){const out=[];let offset=0;while(offset!==null){const r=api('snapshot',{offset});out.push(...(r.rows||[]));offset=r.next;if(out.length>100000)throw Error('Too many leads');}return out;}
+function sameCell(have,want){
+ const a=String(have==null?'':have).trim(),b=String(want==null?'':want).replace(/^'/,'').trim();if(a===b)return true;
+ const na=a.replace(/,/g,''),nb=b.replace(/,/g,'');if(na!==''&&nb!==''&&!isNaN(na)&&!isNaN(nb))return Number(na)===Number(nb);
+ return false;
+}
+function reconcileReferrals(sh,h){
+ const leads=allLeads(),n=sh.getLastRow()-1,rows=n>0?sh.getRange(2,1,n,h.length).getDisplayValues():[];
+ const idx=new Map(),dupRows=[],noIdRows=[];
+ rows.forEach((r,i)=>{const id=r[0].trim();if(!id){if(r.some(x=>String(x).trim()))noIdRows.push(i+2);return;}if(idx.has(id))dupRows.push(i+2);else idx.set(id,i);});
+ const known=new Set(),append=[];let fixed=0;
+ for(const lead of leads){if(!lead?.id)continue;known.add(lead.id);const want=baseRow(lead,h);
+  if(!idx.has(lead.id)){append.push(want);continue;}
+  const i=idx.get(lead.id),have=rows[i];
+  for(let c=1;c<h.length;c++){
+   const blank=String(have[c]).trim()==='';
+   if(OPERATOR_COLUMNS.has(h[c])||SET_ONCE_COLUMNS.has(h[c])){if(blank&&want[c]!==''){sh.getRange(i+2,c+1).setValue(want[c]);fixed++;}continue;}
+   if(!sameCell(have[c],want[c])){sh.getRange(i+2,c+1).setValue(want[c]);fixed++;}
+  }
+ }
+ if(append.length)sh.getRange(sh.getLastRow()+1,1,append.length,h.length).setValues(append);
+ const unknownRows=[];idx.forEach((i,id)=>{if(!known.has(id))unknownRows.push(i+2);});
+ const report='Reconcile: '+leads.length+' leads in Supabase; re-added '+append.length+' missing row(s); repaired '+fixed+' cell(s)'+
+  (unknownRows.length?'; Lead ID not in Supabase at rows '+unknownRows.join(', '):'')+
+  (dupRows.length?'; repeated Lead ID at rows '+dupRows.join(', '):'')+
+  (noIdRows.length?'; rows without Lead ID: '+noIdRows.join(', '):'');
+ console.log(report);return {added:append.length,fixed,unknownRows,dupRows,noIdRows};
+}
+function syncReferrals(){const lock=LockService.getScriptLock();if(!lock.tryLock(10000))return;try{const sh=sheet(),h=headers(sh);readSheetEdits(sh,h);writePending(sh,h);reconcileReferrals(sh,h);}finally{lock.releaseLock();}}
 function installReferralSync(){ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()==='syncReferrals').forEach(t=>ScriptApp.deleteTrigger(t));ScriptApp.newTrigger('syncReferrals').timeBased().everyMinutes(5).create();syncReferrals();}
 
 // The live Database worksheet is already migrated. No schema-altering action is provided here.
