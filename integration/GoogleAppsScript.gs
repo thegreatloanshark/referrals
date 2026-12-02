@@ -99,8 +99,15 @@ const VH_HEADERS=['Name','Number','Email','DSA Code','Live Status','Access Role'
 function directoryRows(sh){
  const h=sh.getRange(1,1,1,6).getDisplayValues()[0];
  if(VH_HEADERS.some((v,i)=>h[i]!==v))throw Error('Vertical Heads headers do not match A:F.');
- const n=sh.getLastRow()-1;if(n<1||n>500)throw Error('Invalid directory range');
- return sh.getRange(2,1,n,6).getDisplayValues();
+ // getLastRow() counts content in ANY column (helper formulas, checkboxes, stray cells), so read
+ // only columns A:F and ignore blank rows at the bottom before applying the 500-row limit.
+ const last=sh.getLastRow();if(last<2)throw Error('Vertical Heads tab has no rows');
+ if(last>10001)throw Error('Vertical Heads tab has content beyond row 10001; clear stray cells below the list');
+ const rows=sh.getRange(2,1,last-1,6).getDisplayValues();let n=rows.length;
+ while(n>0&&rows[n-1].every(x=>!String(x).trim()))n--;
+ if(n<1)throw Error('Vertical Heads tab has no rows');
+ if(n>500)throw Error('Vertical Heads list has '+n+' rows; the limit is 500');
+ return rows.slice(0,n);
 }
 function vhHasData(r){return [r[0],r[1],r[2],r[3],r[5]].some(x=>String(x).trim());}
 // Accepts 98765 43210, 98765-43210, +91 9876543210, 09876543210 -> 9876543210.
