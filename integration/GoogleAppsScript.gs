@@ -43,6 +43,13 @@ function readSheetEdits(sh,h){
   }catch(e){console.log('Row '+(i+2)+' (Lead '+id.slice(0,8)+'): edit not saved, will retry next run: '+e.message);}
  });
 }
+// New lead rows go directly under the last row with a Lead ID in column A. getLastRow() also counts
+// formulas, checkboxes or stray values in other columns, which pushed new leads far down the tab.
+function nextLeadRow(sh){const last=sh.getLastRow();if(last<2)return 2;
+ const rows=sh.getRange(2,1,last-1,12).getDisplayValues();let r=rows.length;while(r>0&&!String(rows[r-1][0]).trim())r--;
+ // Never overwrite a hand-typed row: skip rows that have any referrer/referred details (columns D:L).
+ while(r<rows.length&&rows[r].slice(3,12).some(x=>String(x).trim()))r++;
+ return r+2;}
 function writePending(sh,h){
  const pending=api('pull',{}).rows||[],n=sh.getLastRow()-1;
  const ids=n>0?sh.getRange(2,1,n,1).getDisplayValues().map(x=>x[0]):[],idx=new Map(ids.map((id,i)=>[id,i+2]));
@@ -50,7 +57,7 @@ function writePending(sh,h){
  const editable=new Set(['Lead Status','First File Amount (INR)','First File Status','Referral Payout Generated']);
  for(const item of pending){const lead=item.lead;if(!lead?.id)continue;const values=baseRow(lead,h);
   if(idx.has(lead.id)){const row=idx.get(lead.id);for(let c=0;c<h.length;c++){if(editable.has(h[c]))continue;sh.getRange(row,c+1).setValue(values[c]);}}
-  else{const row=sh.getLastRow()+1;sh.getRange(row,1,1,h.length).setValues([values]);idx.set(lead.id,row);}
+  else{const row=nextLeadRow(sh);sh.getRange(row,1,1,h.length).setValues([values]);idx.set(lead.id,row);}
   api('ack',{leadId:lead.id,version:item.version});
  }
 }
@@ -79,7 +86,7 @@ function reconcileReferrals(sh,h){
    if(!sameCell(have[c],want[c])){sh.getRange(i+2,c+1).setValue(want[c]);fixed++;}
   }
  }
- if(append.length)sh.getRange(sh.getLastRow()+1,1,append.length,h.length).setValues(append);
+ if(append.length)sh.getRange(nextLeadRow(sh),1,append.length,h.length).setValues(append);
  const unknownRows=[];idx.forEach((i,id)=>{if(!known.has(id))unknownRows.push(i+2);});
  const report='Reconcile: '+leads.length+' leads in Supabase; re-added '+append.length+' missing row(s); repaired '+fixed+' cell(s)'+
   (unknownRows.length?'; Lead ID not in Supabase at rows '+unknownRows.join(', '):'')+
