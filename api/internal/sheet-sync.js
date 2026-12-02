@@ -24,6 +24,13 @@ export default async function handler(req,res){
     for(const j of jobs||[]){const lead=(await db('referral_leads',{filter:`id=eq.${encodeURIComponent(j.lead_id)}&select=*&limit=1`}))?.[0];if(lead)result.push({lead,version:j.sync_version});}
     return json(res,200,{rows:result});
   }
+  if(action==='snapshot'){
+    // Full, paged lead list so the Sheet can re-add deleted rows and repair drift.
+    const page=200,offset=Number(req.body.offset||0);
+    if(!Number.isInteger(offset)||offset<0||offset>100000)return json(res,400,{error:'Invalid offset'});
+    const rows=await db('referral_leads',{filter:`select=*&order=created_at.asc,id.asc&limit=${page}&offset=${offset}`});
+    return json(res,200,{rows:rows||[],next:(rows||[]).length===page?offset+page:null});
+  }
   if(action==='ack'){
     const id=txt(req.body.leadId),v=Number(req.body.version);
     if(!/^[a-f0-9-]{36}$/i.test(id)||!Number.isInteger(v)||v<1)return json(res,400,{error:'Invalid ack'});
