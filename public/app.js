@@ -1,4 +1,4 @@
-import {renderCreative,isPhotoFree,DESIGNATIONS,HEADLINES,CALLOUTS,DEFAULT_CALLOUT_INDEX,DESCRIPTION,CONTACT_LINE} from "/creative-templates.js";
+import {renderCreative,isPhotoFree,DESIGNATIONS,TEAM_DESIGNATION,TEAM_FLYER_NAME,HEADLINES,CALLOUTS,DEFAULT_CALLOUT_INDEX,DESCRIPTION,CONTACT_LINE} from "/creative-templates.js";
 import {loadReferralDashboard,mirrorFlyerPreview} from "/dashboard.js";
 import {initializeClerk,clerkFetch} from "/clerk-login.js";
 const CTAS=['Refer Now','Share Your Referral','Start Referring','Refer & Earn','Scan to Refer'];
@@ -24,9 +24,11 @@ function logoBlock(){
  }else{text('NoBroker Loans',63,98,42,INK,800);}
 }
 // Fixed campaign reward: ₹5,000. The renderer owns reward, fixed description and footer terms.
-function art(){if(!selected||!token)return;renderCreative($('style').value,{c,hero:HEADLINES[+$('headline').value],callout:CALLOUTS[+$('callout').value],cta:CTAS[+$('cta').value],name:selected.name||'',designation:$('designation').value,photo,qrCode,logoBlock});mirrorFlyerPreview();}
+const isTeam=()=>selected?.designation===TEAM_DESIGNATION;
+function applyDesignationLock(){const d=$('designation');if(isTeam()){d.innerHTML='';d.add(new Option(TEAM_DESIGNATION,TEAM_DESIGNATION));d.value=TEAM_DESIGNATION;d.disabled=true;d.title='Team flyers always use the Team designation and the NoBroker Loans name.';}else{if(d.disabled){d.innerHTML='';for(const v of DESIGNATIONS.filter(x=>x!==TEAM_DESIGNATION))d.add(new Option(v,v));}d.disabled=false;d.title='';}}
+function art(){if(!selected||!token)return;renderCreative($('style').value,{c,hero:HEADLINES[+$('headline').value],callout:CALLOUTS[+$('callout').value],cta:CTAS[+$('cta').value],name:isTeam()?TEAM_FLYER_NAME:(selected.name||''),designation:isTeam()?TEAM_DESIGNATION:$('designation').value,photo,qrCode,logoBlock});mirrorFlyerPreview();}
 async function loadQR(){if(!token)return;qr=await getImage('/api/qr?format=png&token='+encodeURIComponent(token));art()}
-async function loadProfile(){ $('signOut').hidden=false; $('editor').hidden=true; $('profile').hidden=true; $('notice').textContent='Checking Vertical Head access…'; const r=await clerkFetch('/api/lookup');const data=await r.json();if(!r.ok)throw Error(data.error||'Could not retrieve profile.');selected=data.profile;$('designation').value=DESIGNATIONS.includes(selected.designation)?selected.designation:'Vertical Head';token=data.token;shortReferralPath=data.shortReferralPath||'';$('profile').hidden=false;$('profile').textContent=`${selected.name} · ${selected.mobile}`;$('editor').hidden=false;$('notice').textContent='';$('clerkSignIn').hidden=true;$('signOut').hidden=false;await loadQR();await loadReferralDashboard(selected,token,shortReferralPath);}
+async function loadProfile(){ $('signOut').hidden=false; $('editor').hidden=true; $('profile').hidden=true; $('notice').textContent='Checking Vertical Head access…'; const r=await clerkFetch('/api/lookup');const data=await r.json();if(!r.ok)throw Error(data.error||'Could not retrieve profile.');selected=data.profile;applyDesignationLock();if(!isTeam())$('designation').value=DESIGNATIONS.includes(selected.designation)?selected.designation:'Vertical Head';token=data.token;shortReferralPath=data.shortReferralPath||'';$('profile').hidden=false;$('profile').textContent=`${selected.name} · ${selected.mobile}`;$('editor').hidden=false;$('notice').textContent='';$('clerkSignIn').hidden=true;$('signOut').hidden=false;await loadQR();await loadReferralDashboard(selected,token,shortReferralPath);}
 async function boot(){
  try{
   await initializeClerk($('clerkSignIn'),async()=>{

@@ -128,7 +128,7 @@ function vhValidate(all){
   if(!/^\d{10}$/.test(mobile))add(row,'B Number must be 10 digits');
   if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254)add(row,'C Email is missing or invalid');
   if(!/^DSA\d{5,20}$/.test(dsaCode))add(row,'D DSA Code is missing or not DSA + digits');
-  if(!['','VH','Super Admin'].includes(role))add(row,'F Access Role must be VH, Super Admin or blank');
+  if(!['','VH','Super Admin','Team'].includes(role))add(row,'F Access Role must be VH, Super Admin, Team or blank');
   if(dsaCode)(seenCode[dsaCode]=seenCode[dsaCode]||[]).push(row);
   if(email)(seenEmail[email]=seenEmail[email]||[]).push(row);
   return {row,name,mobile,email,dsaCode,role};});
