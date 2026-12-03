@@ -24,10 +24,11 @@ export const CALLOUTS = Object.freeze([
 export const DEFAULT_CALLOUT_INDEX = 4;
 export const DESCRIPTION = 'Refer a Loan Partner to NoBroker Loans and earn ₹5,000 when they complete their first qualifying Home Loan disbursement of ₹30 lakh or more and receive their first payout through FastPay.';
 export const CONTACT_LINE = 'Connect with your Vertical Head for more details.';
+export const TEAM_CONTACT_LINE = 'Connect with your CRM for more details.';
 export const ELIGIBILITY = "Referred Loan Partner/DSA must not already exist in NoBroker Loans' records. Minimum ₹30 lakh Home Loan disbursement and first payout received on FastPay. T&Cs apply.";
 export const isPhotoFree = style => PHOTO_FREE_STYLES.includes(style);
 const RED='#D80000', DARK='#181818', WHITE='#FFFFFF', GOLD='#FFD700', PINK='#FFF1F2';
-export function renderCreative(style,{c,hero,callout,cta,name,designation,photo,qrCode,logoBlock}){
+export function renderCreative(style,{c,hero,callout,cta,name,designation,photo,qrCode,logoBlock,contactLine=CONTACT_LINE}){
  if(![...PHOTO_FREE_STYLES,...PHOTO_STYLES].includes(style)) style='reward-medallion';
  const box=(x,y,w,h,r,color)=>{c.fillStyle=color;c.beginPath();c.roundRect(x,y,w,h,r);c.fill()};
  const circle=(x,y,r,color)=>{c.fillStyle=color;c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.fill()};
@@ -92,7 +93,7 @@ export function renderCreative(style,{c,hero,callout,cta,name,designation,photo,
  box(65,728,12,253,6,GOLD);
  text('HOW IT WORKS',100,771,29,RED,800,'left',1000);
  fit(DESCRIPTION,100,787,990,132,32,DARK,500);
- fit(CONTACT_LINE,100,922,990,49,29,DARK,700);
+ fit(contactLine,100,922,990,49,29,DARK,700);
  // Large unobstructed QR and contact action. Photo-free styles never render a portrait.
  box(55,1000,1090,405,28,cardBg);
  const usePhoto=!isPhotoFree(style)&&photo;
