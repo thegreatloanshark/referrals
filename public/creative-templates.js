@@ -2,7 +2,10 @@
 // One shared reward, locked description and footer eligibility layer applies to every creative.
 export const PHOTO_FREE_STYLES = Object.freeze(['reward-medallion','bold-curves','bonus-burst','torn-banner','abstract-reward']);
 export const PHOTO_STYLES = Object.freeze(['geometric','identity','qr','split','minimal']);
-export const DESIGNATIONS = Object.freeze(['Vertical Head','Zonal Head','Regional Head']);
+export const DESIGNATIONS = Object.freeze(['Vertical Head','Zonal Head','Regional Head','Team']);
+// Team accounts publish as the brand: fixed designation and company name instead of a person.
+export const TEAM_DESIGNATION = 'Team';
+export const TEAM_FLYER_NAME = 'NoBroker Loans';
 export const REWARD = '₹5,000';
 export const HEADLINES = Object.freeze([
  'Refer a Partner. Unlock New Possibilities.',

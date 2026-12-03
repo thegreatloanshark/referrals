@@ -41,7 +41,7 @@ function render(data){
  $('vhStats').innerHTML=['lead_created','onboarded','business_started'].map(k=>`<div class="vh-stat"><span>${labels[k]}</span><strong>${split[k].toLocaleString('en-IN')}</strong><small>Current stage</small></div>`).join('');
  $('vhRecent').innerHTML=table(leads.slice(0,5));
  $('vhReferralsHeading').textContent=role==='super_admin'?'All Referrals':'My Referrals';
- $('vhProfileRole').textContent=role==='super_admin'?'Super Admin · All leads':'Vertical Head · Own DSA only';
+ $('vhProfileRole').textContent=role==='super_admin'?'Super Admin · All leads':role==='team'?'Team · Own DSA only':'Vertical Head · Own DSA only';
  renderAll();
 }
 function showLead(id){
