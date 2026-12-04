@@ -158,10 +158,9 @@ export async function renderLeadMap(host, opts) {
   host._raf = requestAnimationFrame(step);
 
   // Header, breadcrumb and notes
-  const total = opts.leads.length;
   host.querySelector('.vh-geo-crumb').textContent = focus
     ? `India › ${focus}${opts.city ? ' › ' + opts.city : ''} · ${counts.get(focus) || 0} lead${counts.get(focus) === 1 ? '' : 's'} · click a city to filter`
-    : `${total} lead${total === 1 ? '' : 's'} across ${counts.size} state${counts.size === 1 ? '' : 's'} · click a state to zoom in`;
+    : 'Click a state to zoom in';
   host.querySelector('.vh-geo-back').hidden = !focus;
   host.querySelector('.vh-geo-note').textContent = !focus && unmapped
     ? `${unmapped} lead${unmapped === 1 ? ' has' : 's have'} a city that couldn't be placed on the map (choose "Unmapped city" in the State filter).`
