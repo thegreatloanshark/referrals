@@ -296,7 +296,7 @@ body.vh-active .vh-main{min-width:0}
 .vh-stage-note{margin:12px 0 0;font-size:11px;line-height:1.4}
 @media(max-width:380px){.vh-performance-head{flex-wrap:wrap}.vh-total-leads{padding:6px 10px}.vh-performance .vh-stat{padding:10px 6px}.vh-performance .vh-stat span{font-size:10px;overflow-wrap:anywhere}}
 
-/* Four lead stages (incl. Already Onboarded): show as a 2x2 grid in the performance card. */
+/* Four lead stages (incl. Existing Partner): show as a 2x2 grid in the performance card. */
 .vh-performance .vh-stats{grid-template-columns:repeat(2,minmax(0,1fr))!important}
 
 /* Pan India leads map (Super Admin, All Referrals) */
