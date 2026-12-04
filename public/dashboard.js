@@ -2,7 +2,7 @@ import {clerkFetch} from '/clerk-login.js';
 import {renderLeadMap} from '/india-map.js';
 const $=id=>document.getElementById(id);
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const labels={lead_created:'Lead Created',onboarded:'Lead Onboarded',business_started:'Business Started',already_in_system:'Already in System'};
+const labels={lead_created:'Lead Created',onboarded:'Lead Onboarded',business_started:'Business Started',already_in_system:'Already Onboarded'};
 let scope={type:'own'},leads=[],role='vh',active='overview',token='',shortReferralPath='';
 const leadName=l=>l.form_answers?.referredName||l.form_answers?.referred_name||'Unnamed partner';
 const stage=l=>l.stage_flags?.already_in_system===true?'already_in_system':l.stage_flags?.business_started===true?'business_started':l.stage_flags?.onboarded===true?'onboarded':'lead_created';
