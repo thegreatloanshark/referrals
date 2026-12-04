@@ -3,7 +3,7 @@
  * Run syncReferrals only after deploying matching V15 API + Supabase migration.
  */
 const FIXED = ['Lead ID','VH Code','VH Name','Referrer Name','Referrer DSA Code','Referrer Mobile','Referrer Email','Referrer City','Referred Name','Referred Mobile','Referred Email','Referred City','Lead Status','First File Amount (INR)','First File Status','Referral Payout Generated','Last Updated','Total Timeline','Duplicate Label','Original Lead ID','Created At','Token Fingerprint','Landing URL','Consent','UTM Source','UTM Medium','UTM Campaign','UTM Content','UTM Term'];
-const STAGES=['Lead Created','Lead Onboarded','Business Started'];
+const STAGES=['Lead Created','Lead Onboarded','Business Started','Already in System'];
 const FILE_STATUSES=['File Disbursed','Paid on FastPay'];
 function prop(k){const v=PropertiesService.getScriptProperties().getProperty(k);if(!v)throw Error('Missing Script Property '+k);return v;}
 function spreadsheet(){return SpreadsheetApp.openById(prop('SPREADSHEET_ID'));}
@@ -11,7 +11,7 @@ function sheet(){const sh=spreadsheet().getSheetByName('Database');if(!sh)throw 
 function api(action,payload){const base=prop('REFERRAL_API_BASE').replace(/\/$/,'');if(!/^https:\/\/[-a-z0-9.]+$/i.test(base))throw Error('Bad API base');const r=UrlFetchApp.fetch(base+'/api/internal/sheet-sync',{method:'post',contentType:'application/json',payload:JSON.stringify(Object.assign({action},payload||{})),headers:{'x-sync-secret':prop('SHEET_SYNC_SECRET')},muteHttpExceptions:true});if(r.getResponseCode()<200||r.getResponseCode()>299)throw Error('Referral sync failed: '+r.getResponseCode()+' '+r.getContentText().slice(0,180));return JSON.parse(r.getContentText());}
 function headers(sh){const h=sh.getRange(1,1,1,FIXED.length).getDisplayValues()[0];if(FIXED.some((name,i)=>h[i]!==name))throw Error('Database headers do not match approved V15 schema. No changes made.');return h;}
 function safeCell(v){const t=String(v==null?'':v);return /^[=+@\-\t\r]/.test(t)?"'"+t:t;}
-function leadStatus(lead){return lead.stage_flags?.business_started?'Business Started':lead.stage_flags?.onboarded?'Lead Onboarded':'Lead Created';}
+function leadStatus(lead){return lead.stage_flags?.already_in_system?'Already in System':lead.stage_flags?.business_started?'Business Started':lead.stage_flags?.onboarded?'Lead Onboarded':'Lead Created';}
 function baseRow(lead,h){const a=lead.form_answers||{};const payout=lead.referral_payout_generated||'';const fileStatus=lead.sheet_extra?.first_file_status||'';const start=Date.parse(lead.created_at||'');const end=Date.parse(lead.referral_payout_generated_at||'');const days=Number.isFinite(start)&&Number.isFinite(end)&&payout==='Yes'?Math.max(0,Math.floor((end-start)/86400000)):'';const m={
  'Lead ID':lead.id,'VH Code':lead.dsa_code,'VH Name':lead.vh_name||'',
  'Referrer Name':a.referrerName,'Referrer DSA Code':lead.referrer_dsa_code||a.referrerDsaCode||'',
