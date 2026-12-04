@@ -103,15 +103,25 @@ function installReferralSync(){ScriptApp.getProjectTriggers().filter(t=>t.getHan
 // Rows with missing or invalid details are never sent to the server: they show Pending
 // (no access) in column E, while every valid row keeps syncing.
 const VH_HEADERS=['Name','Number','Email','DSA Code','Live Status','Access Role'];
+// Column G (Super Admins only): comma-separated states they may see, or 'Pan India' (blank = Pan India).
+const VH_STATES=['Andhra Pradesh','Arunachal Pradesh','Assam','Bihar','Chhattisgarh','Goa','Gujarat','Haryana','Himachal Pradesh','Jharkhand','Karnataka','Kerala','Madhya Pradesh','Maharashtra','Manipur','Meghalaya','Mizoram','Nagaland','Odisha','Punjab','Rajasthan','Sikkim','Tamil Nadu','Telangana','Tripura','Uttar Pradesh','Uttarakhand','West Bengal','Andaman and Nicobar Islands','Chandigarh','Dadra and Nagar Haveli and Daman and Diu','Delhi','Jammu and Kashmir','Ladakh','Lakshadweep','Puducherry'];
+const VH_STATE_ALIASES={ap:'Andhra Pradesh',andhra:'Andhra Pradesh',ts:'Telangana',tg:'Telangana',telengana:'Telangana',ka:'Karnataka',mh:'Maharashtra',tn:'Tamil Nadu',up:'Uttar Pradesh',mp:'Madhya Pradesh',wb:'West Bengal',orissa:'Odisha',newdelhi:'Delhi',ncr:'Delhi',delhincr:'Delhi',pondicherry:'Puducherry',jk:'Jammu and Kashmir',jandk:'Jammu and Kashmir',uttaranchal:'Uttarakhand',chattisgarh:'Chhattisgarh',hp:'Himachal Pradesh',uk:'Uttarakhand',rj:'Rajasthan',gj:'Gujarat',kl:'Kerala',pb:'Punjab',hr:'Haryana',br:'Bihar',od:'Odisha',jh:'Jharkhand',cg:'Chhattisgarh'};
+function vhStateKey(v){return String(v||'').toLowerCase().replace(/&/g,'and').replace(/[^a-z]/g,'');}
+function vhResolveState(v){const k=vhStateKey(v);return VH_STATES.find(s=>vhStateKey(s)===k)||VH_STATE_ALIASES[k]||null;}
+// Returns {states, bad}: states [] means Pan India; bad lists unrecognised names.
+function vhParseStates(raw){const list=String(raw||'').split(',').map(x=>x.trim()).filter(Boolean);
+ if(!list.length||list.some(x=>/^(pan|all)\s*india$/i.test(x)))return {states:[],bad:[]};
+ const states=[],bad=[];list.forEach(x=>{const s=vhResolveState(x);if(!s)bad.push(x);else if(states.indexOf(s)<0)states.push(s);});return {states,bad};}
 function directoryRows(sh){
  const h=sh.getRange(1,1,1,6).getDisplayValues()[0];
  if(VH_HEADERS.some((v,i)=>h[i]!==v))throw Error('Vertical Heads headers do not match A:F.');
- // getLastRow() counts content in ANY column (helper formulas, checkboxes, stray cells), so read
- // only columns A:F and ignore blank rows at the bottom before applying the 500-row limit.
+ // Reads columns A:G (G holds Super Admin states). getLastRow() counts content in ANY column
+ // (helper formulas, checkboxes, stray cells), so blank A:F rows at the bottom are ignored
+ // before applying the 500-row limit.
  const last=sh.getLastRow();if(last<2)throw Error('Vertical Heads tab has no rows');
  if(last>10001)throw Error('Vertical Heads tab has content beyond row 10001; clear stray cells below the list');
- const rows=sh.getRange(2,1,last-1,6).getDisplayValues();let n=rows.length;
- while(n>0&&rows[n-1].every(x=>!String(x).trim()))n--;
+ const rows=sh.getRange(2,1,last-1,7).getDisplayValues();let n=rows.length;
+ while(n>0&&rows[n-1].slice(0,6).every(x=>!String(x).trim()))n--;
  if(n<1)throw Error('Vertical Heads tab has no rows');
  if(n>500)throw Error('Vertical Heads list has '+n+' rows; the limit is 500');
  return rows.slice(0,n);
@@ -129,9 +139,11 @@ function vhValidate(all){
   if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254)add(row,'C Email is missing or invalid');
   if(!/^DSA\d{5,20}$/.test(dsaCode))add(row,'D DSA Code is missing or not DSA + digits');
   if(!['','VH','Super Admin','Team'].includes(role))add(row,'F Access Role must be VH, Super Admin, Team or blank');
+  const geo=role==='Super Admin'?vhParseStates(r[6]):{states:[],bad:[]};
+  if(geo.bad.length)add(row,'G State not recognised: '+geo.bad.join(', '));
   if(dsaCode)(seenCode[dsaCode]=seenCode[dsaCode]||[]).push(row);
   if(email)(seenEmail[email]=seenEmail[email]||[]).push(row);
-  return {row,name,mobile,email,dsaCode,role};});
+  return {row,name,mobile,email,dsaCode,role,states:geo.states};});
  // Duplicates: no row in the group gets access until the Sheet is corrected.
  Object.values(seenCode).filter(g=>g.length>1).forEach(g=>g.forEach(row=>add(row,'D DSA Code repeated in rows '+g.join(', '))));
  Object.values(seenEmail).filter(g=>g.length>1).forEach(g=>g.forEach(row=>add(row,'C Email repeated in rows '+g.join(', '))));
@@ -144,11 +156,11 @@ function syncVerticalHeads(){
   const sh=spreadsheet().getSheetByName('Vertical Heads');if(!sh)throw Error('Vertical Heads tab missing');
   const before=directoryRows(sh);const {problems,rows}=vhValidate(before);
   let statuses=new Map();
-  if(rows.length){const payload=rows.map(p=>({name:p.name,mobile:p.mobile,email:p.email,dsaCode:p.dsaCode,role:p.role}));
+  if(rows.length){const payload=rows.map(p=>({name:p.name,mobile:p.mobile,email:p.email,dsaCode:p.dsaCode,role:p.role,states:p.states}));
    const result=api('directory_sync',{rows:payload});if(!result.ok||result.statuses.length!==payload.length)throw Error('Incomplete directory response');
    statuses=new Map(result.statuses.map(r=>[r.dsaCode,r]));}
   // Do not write statuses into changed/reordered rows while the request was in flight.
-  const current=directoryRows(sh);const identity=r=>JSON.stringify([r[0],r[1],r[2],r[3],r[5]]);
+  const current=directoryRows(sh);const identity=r=>JSON.stringify([r[0],r[1],r[2],r[3],r[5],r[6]]);
   if(current.length!==before.length||current.some((r,i)=>identity(r)!==identity(before[i])))throw Error('Directory edited during sync. Retry.');
   const values=current.map((r,i)=>{if(!vhHasData(r))return [''];if(problems[i+2])return ['Pending'];
    const v=statuses.get(String(r[3]).trim());return [v&&v.email===String(r[2]).trim().toLowerCase()?v.status:'Pending'];});
@@ -164,7 +176,8 @@ function installVerticalHeadSync(){
 // Read-only helper: lists rows that will show Pending because of missing/invalid details, and why.
 function checkVerticalHeads(){
  const sh=spreadsheet().getSheetByName('Vertical Heads');if(!sh)throw Error('Vertical Heads tab missing');
- const {problems,rows}=vhValidate(directoryRows(sh));const bad=Object.keys(problems);
+ const all=directoryRows(sh);const {problems,rows}=vhValidate(all);const bad=Object.keys(problems);
  bad.forEach(row=>Logger.log('Row '+row+': '+problems[row].join('; ')));
+ rows.filter(p=>p.role==='Super Admin').forEach(p=>Logger.log('Row '+p.row+': Super Admin, '+(p.states.length?'states '+p.states.join(', '):'Pan India (all leads)')+(String(all[p.row-2][6]||'').trim()?'':' - column G is blank')));
  Logger.log(rows.length+' row(s) OK and syncing; '+bad.length+' row(s) Pending until fixed.');
 }
