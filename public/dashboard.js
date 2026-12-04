@@ -1,4 +1,5 @@
 import {clerkFetch} from '/clerk-login.js';
+import {renderLeadMap} from '/india-map.js';
 const $=id=>document.getElementById(id);
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const labels={lead_created:'Lead Created',onboarded:'Lead Onboarded',business_started:'Business Started',already_in_system:'Already in System'};
@@ -47,8 +48,15 @@ function fillCities(){const sf=$('vhStateFilter'),cf=$('vhCityFilter');const st=
  cf.add(new Option(st==='all'||st===UNMAPPED?'All cities':`All cities in ${st}`,'all'));
  if(st!=='all'&&st!==UNMAPPED)for(const c of [...new Set(leads.flatMap(l=>sides(l).filter(g=>g.state===st).map(g=>g.city)))].sort())cf.add(new Option(c,c));
  cf.disabled=cf.options.length<2;cf.value=[...cf.options].some(o=>o.value===keep)?keep:'all';}
-function filteredLeads(){let q=$('vhSearch')?.value.trim().toLowerCase()||'';let f=$('vhStageFilter')?.value||'all';return leads.filter(l=>geoMatch(l)&&(f==='all'||stage(l)===f)&&(l.id.toLowerCase().includes(q)||leadName(l).toLowerCase().includes(q)||String(l.dsa_code).toLowerCase().includes(q)||String(l.referrer_dsa_code||l.form_answers?.referrerDsaCode||'').toLowerCase().includes(q)));}
-function renderAll(){$('vhAllLeads').innerHTML=table(filteredLeads());}
+function filteredLeads(){return baseLeads().filter(geoMatch);}
+// Stage + search only (the map shows these, then highlights the chosen place).
+function baseLeads(){let q=$('vhSearch')?.value.trim().toLowerCase()||'';let f=$('vhStageFilter')?.value||'all';return leads.filter(l=>(f==='all'||stage(l)===f)&&(l.id.toLowerCase().includes(q)||leadName(l).toLowerCase().includes(q)||String(l.dsa_code).toLowerCase().includes(q)||String(l.referrer_dsa_code||l.form_answers?.referrerDsaCode||'').toLowerCase().includes(q)));}
+function renderAll(){$('vhAllLeads').innerHTML=table(filteredLeads());updateMap();}
+function pickState(s){const sf=$('vhStateFilter');const v=s||'all';if(![...sf.options].some(o=>o.value===v))sf.add(new Option(v,v));sf.value=v;$('vhCityFilter').value='all';fillCities();renderAll();}
+function pickCity(c){const cf=$('vhCityFilter');const v=c||'all';if(![...cf.options].some(o=>o.value===v))cf.add(new Option(v,v));cf.value=v;renderAll();}
+function updateMap(){const host=$('vhGeoMap');if(!host)return;const on=role==='super_admin'&&scope.type==='pan_india';host.hidden=!on;if(!on)return;
+ const st=$('vhStateFilter').value,ct=$('vhCityFilter').value;
+ renderLeadMap(host,{leads:baseLeads(),state:st==='all'||st===UNMAPPED?null:st,city:ct==='all'?null:ct,onState:pickState,onCity:pickCity}).catch(e=>{console.error(e);host.hidden=true;});}
 function render(data){
  role=data.role||'vh';scope=data.scope||{type:role==='super_admin'?'pan_india':'own'};leads=Array.isArray(data.leads)?data.leads:[];setupGeoFilters();
  // Derive a mutually exclusive split from authorized rows, also compatible with an older API response.
