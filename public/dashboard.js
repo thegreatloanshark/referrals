@@ -1,10 +1,10 @@
 import {clerkFetch} from '/clerk-login.js';
 const $=id=>document.getElementById(id);
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const labels={lead_created:'Lead Created',onboarded:'Lead Onboarded',business_started:'Business Started'};
+const labels={lead_created:'Lead Created',onboarded:'Lead Onboarded',business_started:'Business Started',already_in_system:'Already in System'};
 let leads=[],role='vh',active='overview',token='',shortReferralPath='';
 const leadName=l=>l.form_answers?.referredName||l.form_answers?.referred_name||'Unnamed partner';
-const stage=l=>l.stage_flags?.business_started===true?'business_started':l.stage_flags?.onboarded===true?'onboarded':'lead_created';
+const stage=l=>l.stage_flags?.already_in_system===true?'already_in_system':l.stage_flags?.business_started===true?'business_started':l.stage_flags?.onboarded===true?'onboarded':'lead_created';
 function showTab(next){
  active=next;
  if(window.matchMedia('(max-width:780px)').matches){$('vhDashboardShell')?.classList.add('vh-sidebar-closed');const b=$('vhSidebarBackdrop');if(b)b.hidden=true;$('vhToggleSidebar')?.setAttribute('aria-expanded','false');}
@@ -24,7 +24,7 @@ function table(rows){
  const admin=role==='super_admin';
  const head=`<div class="vh-table-scroll"><table class="vh-table"><thead><tr>${admin?'<th>Lead ID</th><th>Created</th>':''}<th>Referred Partner</th><th>Referrer</th>${admin?'<th>VH Code</th>':''}<th>Lead Status</th><th>Duplicate Status</th><th>Referral Payout Status</th>${admin?'<th>First File Band / Grade</th>':''}<th></th></tr></thead><tbody>`;
  const body=rows.map(l=>{
-  const st=stage(l);const css={lead_created:'created',onboarded:'onboarded',business_started:'business'}[st];
+  const st=stage(l);const css={lead_created:'created',onboarded:'onboarded',business_started:'business',already_in_system:'already'}[st];
   const adminPrefix=admin?`<td><strong>${esc(l.id.slice(0,8))}</strong></td><td>${esc(new Date(l.created_at).toLocaleDateString('en-IN'))}</td>`:'';
   const quality=admin?`<td><strong class="vh-quality">${esc(l.first_file_quality?.band||'—')}</strong><small>${esc(l.first_file_quality?.grade?'Grade '+l.first_file_quality.grade:'')}</small></td>`:'';
   return `<tr>${adminPrefix}<td><strong>${esc(leadName(l))}</strong><small>${esc(referralAnswer(l,'referredEmail','referred_email'))}</small></td><td>${referrerCell(l)}</td>${admin?`<td>${esc(l.dsa_code)}</td>`:''}<td><span class="vh-badge ${css}">${esc(labels[st])}</span></td><td><span class="vh-duplicate ${l.duplicate_label==='Duplicate'?'duplicate':l.duplicate_label==='Maybe Duplicate'?'maybe':''}">${esc(l.duplicate_label||'New')}</span></td><td>${esc(l.referral_payout_generated||'Pending')}</td>${quality}<td><button type="button" class="vh-detail-btn" data-lead-id="${esc(l.id)}">Details</button></td></tr>`;
@@ -35,10 +35,10 @@ function renderAll(){let q=$('vhSearch')?.value.trim().toLowerCase()||'';let f=$
 function render(data){
  role=data.role||'vh';leads=Array.isArray(data.leads)?data.leads:[];
  // Derive a mutually exclusive split from authorized rows, also compatible with an older API response.
- const split={lead_created:0,onboarded:0,business_started:0};
+ const split={lead_created:0,onboarded:0,business_started:0,already_in_system:0};
  for(const lead of leads)split[stage(lead)]++;
  $('vhTotalLeads').textContent=leads.length.toLocaleString('en-IN');
- $('vhStats').innerHTML=['lead_created','onboarded','business_started'].map(k=>`<div class="vh-stat"><span>${labels[k]}</span><strong>${split[k].toLocaleString('en-IN')}</strong><small>Current stage</small></div>`).join('');
+ $('vhStats').innerHTML=['lead_created','onboarded','business_started','already_in_system'].map(k=>`<div class="vh-stat"><span>${labels[k]}</span><strong>${split[k].toLocaleString('en-IN')}</strong><small>${k==='already_in_system'?'Not qualified for payout':'Current stage'}</small></div>`).join('');
  $('vhRecent').innerHTML=table(leads.slice(0,5));
  $('vhReferralsHeading').textContent=role==='super_admin'?'All Referrals':'My Referrals';
  $('vhProfileRole').textContent=role==='super_admin'?'Super Admin · All leads':role==='team'?'Team · Own DSA only':'Vertical Head · Own DSA only';

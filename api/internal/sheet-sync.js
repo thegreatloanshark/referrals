@@ -54,11 +54,23 @@ export default async function handler(req,res){
       catch(e){return json(res,400,{error:e.message});}
     }
     const leadStatus=txt(req.body.leadStatus),firstFileStatus=txt(req.body.firstFileStatus),payout=txt(req.body.referralPayoutGenerated);
-    if(leadStatus&&!['Lead Created','Lead Onboarded','Business Started'].includes(leadStatus))return json(res,400,{error:'Invalid Lead Status'});
+    if(leadStatus&&!['Lead Created','Lead Onboarded','Business Started','Already in System'].includes(leadStatus))return json(res,400,{error:'Invalid Lead Status'});
     if(firstFileStatus&&!['File Disbursed','Paid on FastPay'].includes(firstFileStatus))return json(res,400,{error:'Invalid First File Status'});
     if(payout&&!['Yes','No'].includes(payout))return json(res,400,{error:'Invalid referral payout status'});
-    if(leadStatus){safeFlags.lead_created=true;safeFlags.onboarded=leadStatus!=='Lead Created';safeFlags.business_started=leadStatus==='Business Started';}
+    // 'Already in System': the referred partner already exists in NoBroker Loans' records, so the
+    // referral is not qualified for payout. It replaces the progress stages.
+    const already=leadStatus==='Already in System';
+    if(leadStatus){safeFlags.lead_created=true;safeFlags.already_in_system=already;safeFlags.onboarded=!already&&leadStatus!=='Lead Created';safeFlags.business_started=leadStatus==='Business Started';}
     if(firstFileStatus)safeExtra.first_file_status=firstFileStatus;
+    // Already in System is never payable: mark payout No, refuse Yes, and never silently undo a paid lead.
+    if(already||(!leadStatus&&payout==='Yes')){
+      const cur=(await db('referral_leads',{filter:`id=eq.${encodeURIComponent(id)}&select=referral_payout_generated,stage_flags&limit=1`}))?.[0];
+      if(!cur)return json(res,404,{error:'Lead not found'});
+      const isAlready=already||(!leadStatus&&cur.stage_flags?.already_in_system===true);
+      if(isAlready&&cur.referral_payout_generated==='Yes')return json(res,409,{error:'Payout already marked Yes; clear it before setting Already in System'});
+      if(isAlready&&payout==='Yes')return json(res,409,{error:'Already in System leads are not qualified for payout'});
+      if(already&&cur.referral_payout_generated!=='No')await db('referral_leads',{method:'PATCH',filter:`id=eq.${encodeURIComponent(id)}`,body:{referral_payout_generated:'No'},prefer:'return=minimal'});
+    }
     // Atomic, database-owned payout timestamp: never reset history on Yes -> No.
     if(payout){
       const prior=(await db('referral_leads',{filter:`id=eq.${encodeURIComponent(id)}&select=referral_payout_generated,referral_payout_generated_at,duplicate_label,first_file_amount,stage_flags,sheet_extra&limit=1`}))?.[0];
