@@ -2,7 +2,7 @@ import {clerkFetch} from '/clerk-login.js';
 const $=id=>document.getElementById(id);
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const labels={lead_created:'Lead Created',onboarded:'Lead Onboarded',business_started:'Business Started',already_in_system:'Already in System'};
-let leads=[],role='vh',active='overview',token='',shortReferralPath='';
+let scope={type:'own'},leads=[],role='vh',active='overview',token='',shortReferralPath='';
 const leadName=l=>l.form_answers?.referredName||l.form_answers?.referred_name||'Unnamed partner';
 const stage=l=>l.stage_flags?.already_in_system===true?'already_in_system':l.stage_flags?.business_started===true?'business_started':l.stage_flags?.onboarded===true?'onboarded':'lead_created';
 function showTab(next){
@@ -31,9 +31,26 @@ function table(rows){
  }).join('');
  return head+(body||`<tr><td colspan="${admin?10:6}" class="vh-empty">No leads yet. Share your referral link to get started.</td></tr>`)+`</tbody></table></div>`;
 }
-function renderAll(){let q=$('vhSearch')?.value.trim().toLowerCase()||'';let f=$('vhStageFilter')?.value||'all';const filtered=leads.filter(l=>(f==='all'||stage(l)===f)&&(l.id.toLowerCase().includes(q)||leadName(l).toLowerCase().includes(q)||String(l.dsa_code).toLowerCase().includes(q)||String(l.referrer_dsa_code||l.form_answers?.referrerDsaCode||'').toLowerCase().includes(q)));$('vhAllLeads').innerHTML=table(filtered);}
+// Pan India Super Admins: State, then optional City, matching the referred partner's OR the referrer's location.
+const UNMAPPED='__unmapped';
+const sides=l=>[l.geo?.referred,l.geo?.referrer].filter(Boolean);
+function geoMatch(l){const st=$('vhStateFilter')?.hidden?'all':($('vhStateFilter')?.value||'all');if(st==='all')return true;
+ if(st===UNMAPPED)return sides(l).some(g=>!g.state);
+ const city=$('vhCityFilter')?.value||'all';return sides(l).some(g=>g.state===st&&(city==='all'||g.city===city));}
+function setupGeoFilters(){const sf=$('vhStateFilter'),cf=$('vhCityFilter');if(!sf||!cf)return;
+ const on=role==='super_admin'&&scope.type==='pan_india';sf.hidden=!on;cf.hidden=!on;if(!on)return;
+ const keep=sf.value,states=[...new Set(leads.flatMap(l=>sides(l).map(g=>g.state).filter(Boolean)))].sort();
+ const unmapped=leads.some(l=>sides(l).some(g=>!g.state));
+ sf.innerHTML='';sf.add(new Option('All states','all'));for(const s of states)sf.add(new Option(s,s));if(unmapped)sf.add(new Option('Unmapped city',UNMAPPED));
+ sf.value=[...sf.options].some(o=>o.value===keep)?keep:'all';fillCities();}
+function fillCities(){const sf=$('vhStateFilter'),cf=$('vhCityFilter');const st=sf.value,keep=cf.value;cf.innerHTML='';
+ cf.add(new Option(st==='all'||st===UNMAPPED?'All cities':`All cities in ${st}`,'all'));
+ if(st!=='all'&&st!==UNMAPPED)for(const c of [...new Set(leads.flatMap(l=>sides(l).filter(g=>g.state===st).map(g=>g.city)))].sort())cf.add(new Option(c,c));
+ cf.disabled=cf.options.length<2;cf.value=[...cf.options].some(o=>o.value===keep)?keep:'all';}
+function filteredLeads(){let q=$('vhSearch')?.value.trim().toLowerCase()||'';let f=$('vhStageFilter')?.value||'all';return leads.filter(l=>geoMatch(l)&&(f==='all'||stage(l)===f)&&(l.id.toLowerCase().includes(q)||leadName(l).toLowerCase().includes(q)||String(l.dsa_code).toLowerCase().includes(q)||String(l.referrer_dsa_code||l.form_answers?.referrerDsaCode||'').toLowerCase().includes(q)));}
+function renderAll(){$('vhAllLeads').innerHTML=table(filteredLeads());}
 function render(data){
- role=data.role||'vh';leads=Array.isArray(data.leads)?data.leads:[];
+ role=data.role||'vh';scope=data.scope||{type:role==='super_admin'?'pan_india':'own'};leads=Array.isArray(data.leads)?data.leads:[];setupGeoFilters();
  // Derive a mutually exclusive split from authorized rows, also compatible with an older API response.
  const split={lead_created:0,onboarded:0,business_started:0,already_in_system:0};
  for(const lead of leads)split[stage(lead)]++;
@@ -41,7 +58,7 @@ function render(data){
  $('vhStats').innerHTML=['lead_created','onboarded','business_started','already_in_system'].map(k=>`<div class="vh-stat"><span>${labels[k]}</span><strong>${split[k].toLocaleString('en-IN')}</strong><small>${k==='already_in_system'?'Not qualified for payout':'Current stage'}</small></div>`).join('');
  $('vhRecent').innerHTML=table(leads.slice(0,5));
  $('vhReferralsHeading').textContent=role==='super_admin'?'All Referrals':'My Referrals';
- $('vhProfileRole').textContent=role==='super_admin'?'Super Admin · All leads':role==='team'?'Team · Own DSA only':'Vertical Head · Own DSA only';
+ $('vhProfileRole').textContent=role==='super_admin'?(scope.type==='states'&&scope.states?.length?`Super Admin · ${scope.states.join(', ')}`:'Super Admin · All India'):role==='team'?'Team · Own DSA only':'Vertical Head · Own DSA only';
  renderAll();
 }
 function showLead(id){
@@ -61,7 +78,7 @@ function showLead(id){
 }
 function install(){if(window.__vhDashboardInstalled)return;window.__vhDashboardInstalled=true;
  document.addEventListener('click',e=>{const tab=e.target.closest('[data-vh-tab]');if(tab){showTab(tab.dataset.vhTab);return;}const lead=e.target.closest('[data-lead-id]');if(lead)showLead(lead.dataset.leadId);});
- $('vhSearch').addEventListener('input',renderAll);$('vhStageFilter').addEventListener('change',renderAll);
+ $('vhSearch').addEventListener('input',renderAll);$('vhStageFilter').addEventListener('change',renderAll);$('vhStateFilter').addEventListener('change',()=>{$('vhCityFilter').value='all';fillCities();renderAll();});$('vhCityFilter').addEventListener('change',renderAll);
  $('vhCloseDrawer').addEventListener('click',()=>$('vhLeadBackdrop').hidden=true);$('vhLeadBackdrop').addEventListener('click',e=>{if(e.target===$('vhLeadBackdrop'))$('vhLeadBackdrop').hidden=true;});
  document.addEventListener('keydown',e=>{if(e.key==='Escape')$('vhLeadBackdrop').hidden=true;});
  const heroCopy=$('vhHeroCopyLink');if(heroCopy)heroCopy.addEventListener('click',()=> $('vhCopyLink').click());
@@ -77,8 +94,8 @@ function install(){if(window.__vhDashboardInstalled)return;window.__vhDashboardI
  $('vhCopyLink').addEventListener('click',async()=>{if(!token)return;await navigator.clipboard.writeText(shortReferralPath?`${location.origin}${shortReferralPath}`:`${location.origin}/form?ref=${encodeURIComponent(token)}`);$('vhCopyLink').textContent='Copied!';});
  $('vhExport').addEventListener('click',()=>{
   const admin=role==='super_admin';
-  const fields=['Lead ID','Created At','VH Code','Referrer DSA Code','Referred Name','Referred Email','Lead Status','Duplicate Status','Referral Payout Generated','Exact First File Amount',...(admin?['First File Band','First File Grade']:[])];
-  const data=leads.map(l=>[l.id,l.created_at,l.dsa_code,referrerCode(l),leadName(l),referralAnswer(l,'referredEmail','referred_email'),labels[stage(l)],l.duplicate_label||'New',l.referral_payout_generated||'Pending',l.first_file_amount??'',...(admin?[l.first_file_quality?.band||'',l.first_file_quality?.grade||'']:[])]);
+  const fields=['Lead ID','Created At','VH Code','Referrer DSA Code','Referred Name','Referred Email','Lead Status','Duplicate Status','Referral Payout Generated','Exact First File Amount',...(admin?['First File Band','First File Grade','Referred City','Referred State','Referrer City','Referrer State']:[])];
+  const data=filteredLeads().map(l=>[l.id,l.created_at,l.dsa_code,referrerCode(l),leadName(l),referralAnswer(l,'referredEmail','referred_email'),labels[stage(l)],l.duplicate_label||'New',l.referral_payout_generated||'Pending',l.first_file_amount??'',...(admin?[l.first_file_quality?.band||'',l.first_file_quality?.grade||'',l.geo?.referred?.city||'',l.geo?.referred?.state||'Unmapped',l.geo?.referrer?.city||'',l.geo?.referrer?.state||'Unmapped']:[])]);
   const csv=[fields,...data].map(row=>row.map(x=>'"'+String(x??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');
   const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='NoBroker-Loans-Referrals.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
  });
