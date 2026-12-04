@@ -115,9 +115,9 @@ function vhParseStates(raw){const list=String(raw||'').split(',').map(x=>x.trim(
 function directoryRows(sh){
  const h=sh.getRange(1,1,1,6).getDisplayValues()[0];
  if(VH_HEADERS.some((v,i)=>h[i]!==v))throw Error('Vertical Heads headers do not match A:F.');
- // Columns A:G are read; G holds Super Admin states.
- // getLastRow() counts content in ANY column (helper formulas, checkboxes, stray cells), so read
- // only columns A:F and ignore blank rows at the bottom before applying the 500-row limit.
+ // Reads columns A:G (G holds Super Admin states). getLastRow() counts content in ANY column
+ // (helper formulas, checkboxes, stray cells), so blank A:F rows at the bottom are ignored
+ // before applying the 500-row limit.
  const last=sh.getLastRow();if(last<2)throw Error('Vertical Heads tab has no rows');
  if(last>10001)throw Error('Vertical Heads tab has content beyond row 10001; clear stray cells below the list');
  const rows=sh.getRange(2,1,last-1,7).getDisplayValues();let n=rows.length;
