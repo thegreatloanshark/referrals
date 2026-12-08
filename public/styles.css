@@ -317,3 +317,10 @@ body.vh-active .vh-main{min-width:0}
 .vh-geo-city.sel circle{fill:#191919}.vh-geo-city:focus{outline:none}.vh-geo-city:focus circle{stroke:#191919}
 .vh-geo-tip{position:absolute;z-index:5;pointer-events:none;background:#191919;color:#fff;font-size:12px;line-height:1.4;padding:7px 10px;border-radius:8px;max-width:160px}
 .vh-geo-note{margin:8px 0 0;font-size:12px;color:#626262}.vh-geo-credit{margin:2px 0 0;font-size:10px;color:#9a9aa2}
+
+/* Column filters (All Referrals) */
+.vh-col-filters th{padding:6px 8px!important;background:#fafafb;vertical-align:top;font-weight:400}
+.vh-col-filters input,.vh-col-filters select{width:100%;min-width:92px;height:30px;border:1px solid #e3e3e8;border-radius:7px;background:#fff;color:#464646;padding:4px 8px;font-size:12px}
+.vh-col-filters input::placeholder{color:#9a9aa2}
+.vh-col-clear{border:0;background:none;color:#d80000;font-weight:700;font-size:12px;cursor:pointer;padding:6px 4px;white-space:nowrap}
+.vh-col-clear:hover{text-decoration:underline}

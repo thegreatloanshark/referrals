@@ -21,17 +21,52 @@ function referrerCell(lead){
  const code=referrerCode(lead);
  return `<div class="vh-referrer"><strong>${esc(name)}</strong><small>DSA Code: ${esc(code)}</small><details class="vh-referrer-more"><summary>Contact details</summary><div><span>Mobile: ${esc(referralAnswer(lead,'referrerMobile','referrer_mobile'))}</span><span>Email: ${esc(referralAnswer(lead,'referrerEmail','referrer_email'))}</span><span>City: ${esc(referralAnswer(lead,'referrerCity','referrer_city'))}</span></div></details></div>`;
 }
-function table(rows){
- const admin=role==='super_admin';
- const head=`<div class="vh-table-scroll"><table class="vh-table"><thead><tr>${admin?'<th>Lead ID</th><th>Created</th>':''}<th>Referred Partner</th><th>Referrer</th>${admin?'<th>VH Code</th>':''}<th>Lead Status</th><th>Duplicate Status</th><th>Referral Payout Status</th>${admin?'<th>First File Band / Grade</th>':''}<th></th></tr></thead><tbody>`;
+// Column filters for the All Referrals table (every column except Referred Partner).
+const colFilters={id:'',created:'all',referrer:'',vh:'all',dup:'all',payout:'all',band:'all'};
+const DAY=86400000;
+function createdMatch(iso,v){if(v==='all')return true;const d=new Date(iso),now=new Date(),t0=new Date(now.getFullYear(),now.getMonth(),now.getDate()).getTime(),t=d.getTime();
+ if(v==='today')return t>=t0;if(v==='yesterday')return t>=t0-DAY&&t<t0;if(v==='7d')return t>=t0-6*DAY;if(v==='30d')return t>=t0-29*DAY;
+ if(v==='month')return d.getFullYear()===now.getFullYear()&&d.getMonth()===now.getMonth();
+ if(v==='lastmonth'){const lm=new Date(now.getFullYear(),now.getMonth()-1,1);return d.getFullYear()===lm.getFullYear()&&d.getMonth()===lm.getMonth();}return true;}
+const payoutOf=l=>l.referral_payout_generated||'Pending';
+const bandOf=l=>l.first_file_quality?.band||'No band';
+function colMatch(l){const f=colFilters;
+ if(f.id&&!l.id.toLowerCase().includes(f.id.toLowerCase()))return false;
+ if(!createdMatch(l.created_at,f.created))return false;
+ if(f.referrer){const q=f.referrer.toLowerCase();if(!(String(referralAnswer(l,'referrerName','referrer_name')).toLowerCase().includes(q)||String(referrerCode(l)).toLowerCase().includes(q)))return false;}
+ if(f.vh!=='all'&&l.dsa_code!==f.vh)return false;
+ if(f.dup!=='all'&&(l.duplicate_label||'New')!==f.dup)return false;
+ if(f.payout!=='all'&&payoutOf(l)!==f.payout)return false;
+ if(f.band!=='all'&&bandOf(l)!==f.band)return false;
+ return true;}
+const opt=(v,t,cur)=>`<option value="${esc(v)}"${v===cur?' selected':''}>${esc(t)}</option>`;
+const distinct=(fn)=>[...new Set(leads.map(fn))].filter(Boolean).sort();
+function filterRow(admin){const f=colFilters,stageVal=$('vhStageFilter')?.value||'all';
+ const sel=(key,label,values)=>`<select data-col="${key}" aria-label="Filter ${label}">${opt('all','All',f[key])}${values.map(v=>opt(v,v,f[key])).join('')}</select>`;
+ const cells=[];
+ if(admin){cells.push(`<th><input data-col="id" type="search" placeholder="Lead ID" aria-label="Filter Lead ID" value="${esc(f.id)}"></th>`);
+  cells.push(`<th><select data-col="created" aria-label="Filter Created">${[['all','All dates'],['today','Today'],['yesterday','Yesterday'],['7d','Last 7 days'],['30d','Last 30 days'],['month','This month'],['lastmonth','Last month']].map(([v,t])=>opt(v,t,f.created)).join('')}</select></th>`);}
+ cells.push('<th></th>');
+ cells.push(`<th><input data-col="referrer" type="search" placeholder="Name or DSA code" aria-label="Filter Referrer" value="${esc(f.referrer)}"></th>`);
+ if(admin)cells.push(`<th>${sel('vh','VH Code',distinct(l=>l.dsa_code))}</th>`);
+ cells.push(`<th><select data-col="stage" aria-label="Filter Lead Status">${opt('all','All',stageVal)}${Object.entries(labels).map(([k,t])=>opt(k,t,stageVal)).join('')}</select></th>`);
+ cells.push(`<th>${sel('dup','Duplicate Status',[...new Set(['New','Maybe Duplicate','Duplicate',...distinct(l=>l.duplicate_label||'New')])])}</th>`);
+ cells.push(`<th>${sel('payout','Referral Payout Status',[...new Set(['Pending','Yes','No',...distinct(payoutOf)])])}</th>`);
+ if(admin){const bands=distinct(bandOf).filter(b=>b!=='No band');cells.push(`<th>${sel('band','First File Band',[...bands,'No band'])}</th>`);}
+ cells.push('<th><button type="button" class="vh-col-clear" data-col-clear>Clear</button></th>');
+ return `<tr class="vh-col-filters">${cells.join('')}</tr>`;}
+function tableHead(admin,filters){return `<thead><tr>${admin?'<th>Lead ID</th><th>Created</th>':''}<th>Referred Partner</th><th>Referrer</th>${admin?'<th>VH Code</th>':''}<th>Lead Status</th><th>Duplicate Status</th><th>Referral Payout Status</th>${admin?'<th>First File Band / Grade</th>':''}<th></th></tr>${filters?filterRow(admin):''}</thead>`;}
+function tableBody(rows,admin,emptyText){
  const body=rows.map(l=>{
   const st=stage(l);const css={lead_created:'created',onboarded:'onboarded',business_started:'business',already_in_system:'already'}[st];
   const adminPrefix=admin?`<td><strong>${esc(l.id.slice(0,8))}</strong></td><td>${esc(new Date(l.created_at).toLocaleDateString('en-IN'))}</td>`:'';
   const quality=admin?`<td><strong class="vh-quality">${esc(l.first_file_quality?.band||'—')}</strong><small>${esc(l.first_file_quality?.grade?'Grade '+l.first_file_quality.grade:'')}</small></td>`:'';
   return `<tr>${adminPrefix}<td><strong>${esc(leadName(l))}</strong><small>${esc(referralAnswer(l,'referredEmail','referred_email'))}</small></td><td>${referrerCell(l)}</td>${admin?`<td>${esc(l.dsa_code)}</td>`:''}<td><span class="vh-badge ${css}">${esc(labels[st])}</span></td><td><span class="vh-duplicate ${l.duplicate_label==='Duplicate'?'duplicate':l.duplicate_label==='Maybe Duplicate'?'maybe':''}">${esc(l.duplicate_label||'New')}</span></td><td>${esc(l.referral_payout_generated||'Pending')}</td>${quality}<td><button type="button" class="vh-detail-btn" data-lead-id="${esc(l.id)}">Details</button></td></tr>`;
  }).join('');
- return head+(body||`<tr><td colspan="${admin?10:6}" class="vh-empty">No leads yet. Share your referral link to get started.</td></tr>`)+`</tbody></table></div>`;
-}
+ return body||`<tr><td colspan="${admin?10:6}" class="vh-empty">${emptyText}</td></tr>`;}
+function table(rows,{filters=false}={}){const admin=role==='super_admin';
+ const empty=filters&&leads.length?'No referrals match these filters.':'No leads yet. Share your referral link to get started.';
+ return `<div class="vh-table-scroll"><table class="vh-table">${tableHead(admin,filters)}<tbody>${tableBody(rows,admin,empty)}</tbody></table></div>`;}
 // Pan India Super Admins: State, then optional City, matching the referred partner's OR the referrer's location.
 const UNMAPPED='__unmapped';
 const sides=l=>[l.geo?.referred,l.geo?.referrer].filter(Boolean);
@@ -50,15 +85,23 @@ function fillCities(){const sf=$('vhStateFilter'),cf=$('vhCityFilter');const st=
  cf.disabled=cf.options.length<2;cf.value=[...cf.options].some(o=>o.value===keep)?keep:'all';}
 function filteredLeads(){return baseLeads().filter(geoMatch);}
 // Stage + search only (the map shows these, then highlights the chosen place).
-function baseLeads(){let q=$('vhSearch')?.value.trim().toLowerCase()||'';let f=$('vhStageFilter')?.value||'all';return leads.filter(l=>(f==='all'||stage(l)===f)&&(l.id.toLowerCase().includes(q)||leadName(l).toLowerCase().includes(q)||String(l.dsa_code).toLowerCase().includes(q)||String(l.referrer_dsa_code||l.form_answers?.referrerDsaCode||'').toLowerCase().includes(q)));}
-function renderAll(){$('vhAllLeads').innerHTML=table(filteredLeads());updateMap();}
+function baseLeads(){let q=$('vhSearch')?.value.trim().toLowerCase()||'';let f=$('vhStageFilter')?.value||'all';return leads.filter(l=>colMatch(l)&&(f==='all'||stage(l)===f)&&(l.id.toLowerCase().includes(q)||leadName(l).toLowerCase().includes(q)||String(l.dsa_code).toLowerCase().includes(q)||String(l.referrer_dsa_code||l.form_answers?.referrerDsaCode||'').toLowerCase().includes(q)));}
+let headSig='';
+function renderAll(){const host=$('vhAllLeads'),admin=role==='super_admin',rows=filteredLeads();
+ const sig=role; // the header (and its option lists) is rebuilt when new data loads: render() resets headSig
+ const tb=host.querySelector('tbody');
+ if(tb&&host.querySelector('.vh-col-filters')&&sig===headSig){tb.innerHTML=tableBody(rows,admin,leads.length?'No referrals match these filters.':'No leads yet. Share your referral link to get started.');const st=host.querySelector('[data-col=stage]');if(st)st.value=$('vhStageFilter')?.value||'all';}
+ else{host.innerHTML=table(rows,{filters:true});headSig=sig;}
+ updateMap();}
+function onColFilter(e){const el=e.target.closest('[data-col]');if(!el)return;const k=el.dataset.col;
+ if(k==='stage'){$('vhStageFilter').value=el.value;}else colFilters[k]=el.value;renderAll();}
 function pickState(s){const sf=$('vhStateFilter');const v=s||'all';if(![...sf.options].some(o=>o.value===v))sf.add(new Option(v,v));sf.value=v;$('vhCityFilter').value='all';fillCities();renderAll();}
 function pickCity(c){const cf=$('vhCityFilter');const v=c||'all';if(![...cf.options].some(o=>o.value===v))cf.add(new Option(v,v));cf.value=v;renderAll();}
 function updateMap(){const host=$('vhGeoMap');if(!host)return;const on=role==='super_admin'&&scope.type==='pan_india';host.hidden=!on;if(!on)return;
  const st=$('vhStateFilter').value,ct=$('vhCityFilter').value;
  renderLeadMap(host,{leads:baseLeads(),state:st==='all'||st===UNMAPPED?null:st,city:ct==='all'?null:ct,onState:pickState,onCity:pickCity}).catch(e=>{console.error(e);host.hidden=true;});}
 function render(data){
- role=data.role||'vh';scope=data.scope||{type:role==='super_admin'?'pan_india':'own'};leads=Array.isArray(data.leads)?data.leads:[];setupGeoFilters();
+ headSig='';role=data.role||'vh';scope=data.scope||{type:role==='super_admin'?'pan_india':'own'};leads=Array.isArray(data.leads)?data.leads:[];setupGeoFilters();
  // Derive a mutually exclusive split from authorized rows, also compatible with an older API response.
  const split={lead_created:0,onboarded:0,business_started:0,already_in_system:0};
  for(const lead of leads)split[stage(lead)]++;
@@ -86,6 +129,8 @@ function showLead(id){
 }
 function install(){if(window.__vhDashboardInstalled)return;window.__vhDashboardInstalled=true;
  document.addEventListener('click',e=>{const tab=e.target.closest('[data-vh-tab]');if(tab){showTab(tab.dataset.vhTab);return;}const lead=e.target.closest('[data-lead-id]');if(lead)showLead(lead.dataset.leadId);});
+ $('vhAllLeads').addEventListener('input',e=>{if(e.target.matches('input[data-col]'))onColFilter(e);});$('vhAllLeads').addEventListener('change',e=>{if(e.target.matches('select[data-col]'))onColFilter(e);});
+ $('vhAllLeads').addEventListener('click',e=>{if(e.target.closest('[data-col-clear]')){Object.assign(colFilters,{id:'',created:'all',referrer:'',vh:'all',dup:'all',payout:'all',band:'all'});$('vhStageFilter').value='all';headSig='';renderAll();}});
  $('vhSearch').addEventListener('input',renderAll);$('vhStageFilter').addEventListener('change',renderAll);$('vhStateFilter').addEventListener('change',()=>{$('vhCityFilter').value='all';fillCities();renderAll();});$('vhCityFilter').addEventListener('change',renderAll);
  $('vhCloseDrawer').addEventListener('click',()=>$('vhLeadBackdrop').hidden=true);$('vhLeadBackdrop').addEventListener('click',e=>{if(e.target===$('vhLeadBackdrop'))$('vhLeadBackdrop').hidden=true;});
  document.addEventListener('keydown',e=>{if(e.key==='Escape')$('vhLeadBackdrop').hidden=true;});
