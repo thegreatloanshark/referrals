@@ -1,5 +1,6 @@
 import {clerkFetch} from '/clerk-login.js';
 import {renderLeadMap} from '/india-map.js';
+import {HEADLINES} from '/creative-templates.js';
 // Records a partner action for usage reports (B2B portal analytics). Fire-and-forget.
 export function track(event,detail){clerkFetch('/api/track',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({event,detail})}).catch(()=>{});}
 const $=id=>document.getElementById(id);
@@ -194,6 +195,7 @@ function renderUsage(){if(!usage)return;const rows=usageRows(),all=usage.rows,su
  const note=$('vhUsageSince');if(note)note.textContent=since?`Columns marked * are tracked since ${since}, when activity tracking began. Sign-ins and leads cover full history.`:'Activity tracking has not recorded anything yet. Sign-ins and leads cover full history.';
  const conv=r=>r.form_open?`${Math.round(100*r.leadsTracked/r.form_open)}%`:'—';
  const body=rows.map(r=>`<tr><td><strong>${esc(r.name||'—')}</strong><small>${esc(r.dsaCode)} · ${esc(roleLabel(r.role))}${r.status&&r.status!=='Active'?' · '+esc(r.status):''}</small></td><td>${esc(signInLabel(r))}</td><td>${r.lastLead?esc(ago(r.lastLead)):'No leads yet'}</td><td><strong>${r.leads}</strong></td><td>${r.portal_open}</td><td>${r.flyer_download}</td><td>${r.qr_download}</td><td>${r.link_copy}</td><td>${r.link_click}</td><td>${r.form_open}</td><td>${conv(r)}</td></tr>`).join('');
+ renderFlyers();
  $('vhUsageTable').innerHTML=`<div class="vh-table-scroll"><table class="vh-table vh-usage-table"><thead><tr><th>Partner</th><th>Last signed in</th><th>Last lead</th><th>Leads</th><th>Portal opens*</th><th>Flyer downloads*</th><th>QR downloads*</th><th>Links copied*</th><th>Link clicks*</th><th>Form opens*</th><th>Form → Lead*</th></tr></thead><tbody>${body||'<tr><td colspan="11" class="vh-empty">No partners match.</td></tr>'}</tbody></table></div>`;}
 async function loadUsage(){const days=$('vhUsageDays')?.value||'30';$('vhUsageTable').innerHTML='<p class="vh-muted">Loading…</p>';
  try{const r=await clerkFetch('/api/usage?days='+encodeURIComponent(days));const data=await r.json();if(!r.ok)throw Error(data.error||'Usage report unavailable.');usage=data;renderUsage();}
@@ -203,3 +205,17 @@ if($('vhUsageDays')){$('vhUsageDays').addEventListener('change',loadUsage);$('vh
   const data=rows.map(r=>[r.name,r.dsaCode,roleLabel(r.role),r.status||'',r.signedUp?(r.lastSignIn||''):'Not signed up',r.lastLead||'',r.leads,r.portal_open,r.flyer_download,r.qr_download,r.link_copy,r.link_click,r.form_open,r.form_open?Math.round(100*r.leadsTracked/r.form_open):'',usage?.trackingSince||'']);
   const csv=[head,...data].map(row=>row.map(x=>'"'+String(x??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');
   const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=`Partner-Usage-${usage?.days||30}d.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);});}
+
+// ---- Flyer performance (each downloaded flyer has its own QR: ?f=<id>) ----
+const styleName=v=>{const o=[...($('style')?.options||[])].find(x=>x.value===v);return o?o.text:(v||'—');};
+const headlineName=i=>{const h=HEADLINES?.[i];return typeof h==='string'?h:(h&&(h.text||h.title||h.label||Object.values(h).find(x=>typeof x==='string')))||'—';};
+function flyerRows(){if(!usage?.flyers)return [];const q=($('vhUsageSearch')?.value||'').trim().toLowerCase();
+ return usage.flyers.filter(f=>!q||String(f.name).toLowerCase().includes(q)||f.dsaCode.toLowerCase().includes(q)||f.id.includes(q));}
+function renderFlyers(){const host=$('vhFlyerTable');if(!host||!usage)return;const rows=flyerRows();
+ const conv=f=>f.opens?`${Math.round(100*f.leads/f.opens)}%`:'—';
+ const body=rows.map(f=>`<tr><td><strong>${esc(f.createdAt?new Date(f.createdAt).toLocaleDateString('en-IN'):'—')}</strong><small>${esc(f.id)}</small></td><td><strong>${esc(f.name||'—')}</strong><small>${esc(f.dsaCode)}</small></td><td><strong>${esc(styleName(f.style))}</strong><small>${esc(headlineName(f.headline))}</small></td><td>${f.clicks}</td><td>${f.opens}</td><td><strong>${f.leads}</strong></td><td>${conv(f)}</td></tr>`).join('');
+ host.innerHTML=`<div class="vh-table-scroll"><table class="vh-table vh-usage-table"><thead><tr><th>Downloaded</th><th>Partner</th><th>Design</th><th>QR scans</th><th>Form opens</th><th>Leads</th><th>Form → Lead</th></tr></thead><tbody>${body||'<tr><td colspan="7" class="vh-empty">No flyers downloaded in this period yet.</td></tr>'}</tbody></table></div>`;}
+if($('vhFlyerExport'))$('vhFlyerExport').addEventListener('click',()=>{const head=['Downloaded','Flyer ID','Partner','DSA Code','Design','Headline','QR scans','Form opens','Leads','Form to lead %'];
+ const data=flyerRows().map(f=>[f.createdAt||'',f.id,f.name,f.dsaCode,styleName(f.style),headlineName(f.headline),f.clicks,f.opens,f.leads,f.opens?Math.round(100*f.leads/f.opens):'']);
+ const csv=[head,...data].map(row=>row.map(x=>'"'+String(x??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');
+ const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=`Flyer-Performance-${usage?.days||30}d.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);});
