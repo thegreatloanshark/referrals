@@ -1,6 +1,7 @@
 import {clerkFetch} from '/clerk-login.js';
 import {renderLeadMap} from '/india-map.js';
 import {HEADLINES} from '/creative-templates.js';
+import {series,renderTimeline,timelinePng} from '/usage-timeline.js';
 // Records a partner action for usage reports (B2B portal analytics). Fire-and-forget.
 export function track(event,detail){clerkFetch('/api/track',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({event,detail})}).catch(()=>{});}
 const $=id=>document.getElementById(id);
@@ -177,45 +178,111 @@ export async function loadReferralDashboard(profile,referralToken,shortPath){
 export function mirrorFlyerPreview(){const source=document.getElementById('flyer'),target=document.getElementById('vhHeroPreview');if(!source||!target)return;const c=target.getContext('2d');c.clearRect(0,0,target.width,target.height);c.drawImage(source,0,0,target.width,target.height);}
 
 // ---- Partner usage report (only rendered for viewers the server allows) ----
-let usage=null;
+let usage=null,uScope={type:'all'};
 const ago=iso=>{if(!iso)return 'Never';const m=(Date.now()-new Date(iso).getTime())/60000;if(m<60)return `${Math.max(1,Math.round(m))} min ago`;const h=m/60;if(h<24)return `${Math.round(h)} h ago`;const d=h/24;return d<30?`${Math.round(d)} day${Math.round(d)===1?'':'s'} ago`:new Date(iso).toLocaleDateString('en-IN');};
 const roleLabel=r=>r==='super_admin'?'Super Admin':r==='team'?'Team':r==='vh'?'VH':'—';
 const fmtWhen=iso=>new Date(iso).toLocaleString('en-IN',{day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'});
 const tracked=r=>r.portal_open+r.tab_view+r.flyer_download+r.qr_download+r.link_copy+r.csv_export;
-// Active in period: signed in / used the portal within the period (Clerk history or tracked activity).
 const activeIn=r=>tracked(r)>0||(!!r.lastActive&&!!usage&&r.lastActive>=usage.since);
 const signInLabel=r=>!r.signedUp?'Not signed up':r.lastSignIn?ago(r.lastSignIn):'Signed up, no sign-in yet';
-function usageRows(){if(!usage)return [];const q=($('vhUsageSearch')?.value||'').trim().toLowerCase(),a=$('vhUsageActivity')?.value||'all';
- return usage.rows.filter(r=>(!q||String(r.name).toLowerCase().includes(q)||r.dsaCode.toLowerCase().includes(q))&&(a==='all'||(a==='active'&&activeIn(r))||(a==='inactive'&&r.signedUp&&!activeIn(r))||(a==='never'&&!r.signedUp)))
+const pconv=r=>r.form_open?Math.round(100*r.leadsTracked/r.form_open):null;
+const fconv=f=>f.opens?Math.round(100*f.leads/f.opens):null;
+const styleName=v=>{const o=[...($('style')?.options||[])].find(x=>x.value===v);return o?o.text:(v||'—');};
+const headlineName=i=>{const h=HEADLINES?.[i];return typeof h==='string'?h:'—';};
+// Column filters (both tables)
+const NUM=[['any','Any'],['0','0'],['1','1+'],['5','5+'],['10','10+'],['25','25+']];
+const numOk=(v,n)=>v==='any'||(v==='0'?n===0:n>=Number(v));
+const WHEN=[['any','Any time'],['1','Last 24 h'],['7','Last 7 days'],['30','Last 30 days'],['old','Over 30 days ago'],['none','None']];
+const whenOk=(v,iso)=>{if(v==='any')return true;if(v==='none')return !iso;if(!iso)return false;const age=(Date.now()-new Date(iso).getTime())/86400000;return v==='old'?age>30:age<=Number(v);};
+const CONV=[['any','Any'],['none','—'],['lt25','Under 25%'],['25','25–50%'],['50','Over 50%']];
+const convOk=(v,c)=>v==='any'||(v==='none'?c===null:c!==null&&(v==='lt25'?c<25:v==='25'?c>=25&&c<=50:c>50));
+const uf={partner:'',signin:'any',lastlead:'any',leads:'any',portal_open:'any',flyer_download:'any',qr_download:'any',link_copy:'any',link_click:'any',form_open:'any',conv:'any'};
+const ff={downloaded:'any',partner:'',design:'all',clicks:'any',opens:'any',leads:'any',conv:'any'};
+const PCOLS=[['partner','Partner','text'],['signin','Last signed in','when'],['lastlead','Last lead','when'],['leads','Leads','num'],['portal_open','Portal opens*','num'],['flyer_download','Flyer downloads*','num'],['qr_download','QR downloads*','num'],['link_copy','Links copied*','num'],['link_click','Link clicks*','num'],['form_open','Form opens*','num'],['conv','Form → Lead*','conv']];
+const FCOLS=[['downloaded','Downloaded','date'],['partner','Partner','text'],['design','Design','design'],['clicks','QR scans','num'],['opens','Form opens','num'],['leads','Leads','num'],['conv','Form → Lead','conv']];
+const sel=(key,tab,opts,cur)=>`<select data-uf="${tab}:${key}" aria-label="Filter ${key}">${opts.map(([v,t])=>`<option value="${esc(v)}"${v===cur?' selected':''}>${esc(t)}</option>`).join('')}</select>`;
+function filterCell(tab,[key,label,kind],state){
+ if(kind==='text')return `<th><input data-uf="${tab}:${key}" type="search" placeholder="Name or DSA code" aria-label="Filter ${esc(label)}" value="${esc(state[key])}"></th>`;
+ if(kind==='when')return `<th>${sel(key,tab,key==='signin'?WHEN.map(([v,t])=>[v,v==='none'?'Not signed up':t]):WHEN.map(([v,t])=>[v,v==='none'?'No leads':t]),state[key])}</th>`;
+ if(kind==='num')return `<th>${sel(key,tab,NUM,state[key])}</th>`;
+ if(kind==='conv')return `<th>${sel(key,tab,CONV,state[key])}</th>`;
+ if(kind==='date')return `<th>${sel(key,tab,[['any','Any time'],['1','Today'],['7','Last 7 days'],['30','Last 30 days']],state[key])}</th>`;
+ if(kind==='design')return `<th>${sel(key,tab,[['all','All designs'],...[...new Set((usage?.flyers||[]).map(f=>f.style))].filter(Boolean).map(v=>[v,styleName(v)])],state[key])}</th>`;}
+function usageRows(){if(!usage)return [];const a=$('vhUsageActivity')?.value||'all',q=uf.partner.trim().toLowerCase();
+ return usage.rows.filter(r=>(a==='all'||(a==='active'&&activeIn(r))||(a==='inactive'&&r.signedUp&&!activeIn(r))||(a==='never'&&!r.signedUp))
+  &&(!q||String(r.name).toLowerCase().includes(q)||r.dsaCode.toLowerCase().includes(q))
+  &&(uf.signin==='none'?!r.signedUp:whenOk(uf.signin,r.lastSignIn))&&whenOk(uf.lastlead,r.lastLead)
+  &&['leads','portal_open','flyer_download','qr_download','link_copy','link_click','form_open'].every(k=>numOk(uf[k],r[k]||0))&&convOk(uf.conv,pconv(r)))
   .sort((x,y)=>(y.lastActive||'').localeCompare(x.lastActive||'')||y.leads-x.leads||String(x.name).localeCompare(String(y.name)));}
+function flyerRows(){if(!usage?.flyers)return [];const q=ff.partner.trim().toLowerCase();
+ return usage.flyers.filter(f=>(!q||String(f.name).toLowerCase().includes(q)||f.dsaCode.toLowerCase().includes(q)||f.id.includes(q))&&(ff.downloaded==='any'||whenOk(ff.downloaded,f.createdAt))&&(ff.design==='all'||f.style===ff.design)
+  &&numOk(ff.clicks,f.clicks)&&numOk(ff.opens,f.opens)&&numOk(ff.leads,f.leads)&&convOk(ff.conv,fconv(f)));}
+const pRow=r=>`<tr data-scope-code="${esc(r.dsaCode)}" class="${uScope.type==='partner'&&uScope.code===r.dsaCode?'vh-row-sel':''}"><td><strong>${esc(r.name||'—')}</strong><small>${esc(r.dsaCode)} · ${esc(roleLabel(r.role))}${r.status&&r.status!=='Active'?' · '+esc(r.status):''}</small></td><td>${esc(signInLabel(r))}</td><td>${r.lastLead?esc(ago(r.lastLead)):'No leads yet'}</td><td><strong>${r.leads}</strong></td><td>${r.portal_open}</td><td>${r.flyer_download}</td><td>${r.qr_download}</td><td>${r.link_copy}</td><td>${r.link_click}</td><td>${r.form_open}</td><td>${pconv(r)===null?'—':pconv(r)+'%'}</td></tr>`;
+const fRow=f=>`<tr data-scope-flyer="${esc(f.id)}" class="${uScope.type==='flyer'&&uScope.flyer===f.id?'vh-row-sel':''}"><td><strong>${esc(f.createdAt?new Date(f.createdAt).toLocaleDateString('en-IN'):'—')}</strong><small>${esc(f.id)}</small></td><td><strong>${esc(f.name||'—')}</strong><small>${esc(f.dsaCode)}</small></td><td><strong>${esc(styleName(f.style))}</strong><small>${esc(headlineName(f.headline))}</small></td><td>${f.clicks}</td><td>${f.opens}</td><td><strong>${f.leads}</strong></td><td>${fconv(f)===null?'—':fconv(f)+'%'}</td></tr>`;
+function buildTables(){
+ $('vhUsageTable').innerHTML=`<div class="vh-table-scroll"><table class="vh-table vh-usage-table vh-clickable"><thead><tr>${PCOLS.map(c=>`<th>${esc(c[1])}</th>`).join('')}</tr><tr class="vh-col-filters">${PCOLS.map(c=>filterCell('p',c,uf)).join('')}</tr></thead><tbody></tbody></table></div>`;
+ $('vhFlyerTable').innerHTML=`<div class="vh-table-scroll"><table class="vh-table vh-usage-table vh-clickable"><thead><tr>${FCOLS.map(c=>`<th>${esc(c[1])}</th>`).join('')}</tr><tr class="vh-col-filters">${FCOLS.map(c=>filterCell('f',c,ff)).join('')}</tr></thead><tbody></tbody></table></div>`;}
+function scopeSeries(){const s=uScope;if(s.type==='partner')return {code:s.code};if(s.type==='flyer')return {flyer:s.flyer};
+ const filtered=usageRows();return filtered.length===usage.rows.length?{}:{codes:new Set(filtered.map(r=>r.dsaCode))};}
+function scopeLabel(){const s=uScope;if(s.type==='partner')return `Partner: ${s.label}`;if(s.type==='flyer')return `Flyer ${s.flyer} · ${s.label}`;
+ const n=usageRows().length;return n===usage.rows.length?'All partners':`${n} partner${n===1?'':'s'} matching the table filters`;}
+function renderTimelineView(){if(!usage)return;const host=$('vhTimeline');if(!host)return;
+ renderTimeline(host,series(usage.timeline,usage.days,scopeSeries()),{title:scopeLabel()});
+ $('vhTimelineScope').textContent=`${scopeLabel()} · ${usage.days>90?'weekly':'daily'} · click a partner or flyer row to focus`;$('vhTimelineAll').hidden=uScope.type==='all';}
 function renderUsage(){if(!usage)return;const rows=usageRows(),all=usage.rows,sum=k=>all.reduce((n,r)=>n+(r[k]||0),0);
  const since=usage.trackingSince?fmtWhen(usage.trackingSince):null;
  const tiles=[['Active partners',`${all.filter(activeIn).length} / ${all.filter(r=>r.role).length}`,'signed in or used the portal in this period'],['Leads submitted',sum('leads'),'in this period'],['Flyers downloaded',sum('flyer_download'),since?`since ${since}`:'tracking not started'],['Referral link opens',sum('link_click')+' · '+sum('form_open'),since?`clicks · form opens since ${since}`:'tracking not started']];
  $('vhUsageStats').innerHTML=tiles.map(([t,v,x])=>`<div class="vh-stat"><span>${esc(t)}</span><strong>${esc(String(v))}</strong><small>${esc(x)}</small></div>`).join('');
  const note=$('vhUsageSince');if(note)note.textContent=since?`Columns marked * are tracked since ${since}, when activity tracking began. Sign-ins and leads cover full history.`:'Activity tracking has not recorded anything yet. Sign-ins and leads cover full history.';
- const conv=r=>r.form_open?`${Math.round(100*r.leadsTracked/r.form_open)}%`:'—';
- const body=rows.map(r=>`<tr><td><strong>${esc(r.name||'—')}</strong><small>${esc(r.dsaCode)} · ${esc(roleLabel(r.role))}${r.status&&r.status!=='Active'?' · '+esc(r.status):''}</small></td><td>${esc(signInLabel(r))}</td><td>${r.lastLead?esc(ago(r.lastLead)):'No leads yet'}</td><td><strong>${r.leads}</strong></td><td>${r.portal_open}</td><td>${r.flyer_download}</td><td>${r.qr_download}</td><td>${r.link_copy}</td><td>${r.link_click}</td><td>${r.form_open}</td><td>${conv(r)}</td></tr>`).join('');
- renderFlyers();
- $('vhUsageTable').innerHTML=`<div class="vh-table-scroll"><table class="vh-table vh-usage-table"><thead><tr><th>Partner</th><th>Last signed in</th><th>Last lead</th><th>Leads</th><th>Portal opens*</th><th>Flyer downloads*</th><th>QR downloads*</th><th>Links copied*</th><th>Link clicks*</th><th>Form opens*</th><th>Form → Lead*</th></tr></thead><tbody>${body||'<tr><td colspan="11" class="vh-empty">No partners match.</td></tr>'}</tbody></table></div>`;}
+ if(!$('vhUsageTable').querySelector('.vh-col-filters'))buildTables();
+ $('vhUsageTable').querySelector('tbody').innerHTML=rows.map(pRow).join('')||'<tr><td colspan="11" class="vh-empty">No partners match these filters.</td></tr>';
+ const fr=flyerRows();$('vhFlyerTable').querySelector('tbody').innerHTML=fr.map(fRow).join('')||`<tr><td colspan="7" class="vh-empty">${usage.flyers?.length?'No flyers match these filters.':'No flyers downloaded in this period yet.'}</td></tr>`;
+ renderTimelineView();}
 async function loadUsage(){const days=$('vhUsageDays')?.value||'30';$('vhUsageTable').innerHTML='<p class="vh-muted">Loading…</p>';
- try{const r=await clerkFetch('/api/usage?days='+encodeURIComponent(days));const data=await r.json();if(!r.ok)throw Error(data.error||'Usage report unavailable.');usage=data;renderUsage();}
+ try{const r=await clerkFetch('/api/usage?days='+encodeURIComponent(days));const data=await r.json();if(!r.ok)throw Error(data.error||'Usage report unavailable.');usage=data;buildTables();renderUsage();}
  catch(e){$('vhUsageTable').innerHTML=`<p class="vh-muted">${esc(e.message)}</p>`;}}
-if($('vhUsageDays')){$('vhUsageDays').addEventListener('change',loadUsage);$('vhUsageSearch').addEventListener('input',renderUsage);$('vhUsageActivity').addEventListener('change',renderUsage);
- $('vhUsageExport').addEventListener('click',()=>{const rows=usageRows();const head=['Partner','DSA Code','Role','Status','Last signed in','Last lead','Leads (period)','Portal opens*','Flyer downloads*','QR downloads*','Links copied*','Link clicks*','Form opens*','Form to lead %*','* tracked since'];
-  const data=rows.map(r=>[r.name,r.dsaCode,roleLabel(r.role),r.status||'',r.signedUp?(r.lastSignIn||''):'Not signed up',r.lastLead||'',r.leads,r.portal_open,r.flyer_download,r.qr_download,r.link_copy,r.link_click,r.form_open,r.form_open?Math.round(100*r.leadsTracked/r.form_open):'',usage?.trackingSince||'']);
-  const csv=[head,...data].map(row=>row.map(x=>'"'+String(x??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');
-  const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=`Partner-Usage-${usage?.days||30}d.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);});}
-
-// ---- Flyer performance (each downloaded flyer has its own QR: ?f=<id>) ----
-const styleName=v=>{const o=[...($('style')?.options||[])].find(x=>x.value===v);return o?o.text:(v||'—');};
-const headlineName=i=>{const h=HEADLINES?.[i];return typeof h==='string'?h:(h&&(h.text||h.title||h.label||Object.values(h).find(x=>typeof x==='string')))||'—';};
-function flyerRows(){if(!usage?.flyers)return [];const q=($('vhUsageSearch')?.value||'').trim().toLowerCase();
- return usage.flyers.filter(f=>!q||String(f.name).toLowerCase().includes(q)||f.dsaCode.toLowerCase().includes(q)||f.id.includes(q));}
-function renderFlyers(){const host=$('vhFlyerTable');if(!host||!usage)return;const rows=flyerRows();
- const conv=f=>f.opens?`${Math.round(100*f.leads/f.opens)}%`:'—';
- const body=rows.map(f=>`<tr><td><strong>${esc(f.createdAt?new Date(f.createdAt).toLocaleDateString('en-IN'):'—')}</strong><small>${esc(f.id)}</small></td><td><strong>${esc(f.name||'—')}</strong><small>${esc(f.dsaCode)}</small></td><td><strong>${esc(styleName(f.style))}</strong><small>${esc(headlineName(f.headline))}</small></td><td>${f.clicks}</td><td>${f.opens}</td><td><strong>${f.leads}</strong></td><td>${conv(f)}</td></tr>`).join('');
- host.innerHTML=`<div class="vh-table-scroll"><table class="vh-table vh-usage-table"><thead><tr><th>Downloaded</th><th>Partner</th><th>Design</th><th>QR scans</th><th>Form opens</th><th>Leads</th><th>Form → Lead</th></tr></thead><tbody>${body||'<tr><td colspan="7" class="vh-empty">No flyers downloaded in this period yet.</td></tr>'}</tbody></table></div>`;}
-if($('vhFlyerExport'))$('vhFlyerExport').addEventListener('click',()=>{const head=['Downloaded','Flyer ID','Partner','DSA Code','Design','Headline','QR scans','Form opens','Leads','Form to lead %'];
- const data=flyerRows().map(f=>[f.createdAt||'',f.id,f.name,f.dsaCode,styleName(f.style),headlineName(f.headline),f.clicks,f.opens,f.leads,f.opens?Math.round(100*f.leads/f.opens):'']);
- const csv=[head,...data].map(row=>row.map(x=>'"'+String(x??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');
- const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=`Flyer-Performance-${usage?.days||30}d.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);});
+function onUsageFilter(e){const el=e.target.closest('[data-uf]');if(!el)return;const [tab,key]=el.dataset.uf.split(':');(tab==='p'?uf:ff)[key]=el.value;renderUsage();}
+const csvDownload=(name,head,data)=>{const csv=[head,...data].map(row=>row.map(x=>'"'+String(x??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');
+ const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);};
+const pCsvRow=r=>[r.name,r.dsaCode,roleLabel(r.role),r.status||'',r.signedUp?(r.lastSignIn||''):'Not signed up',r.lastLead||'',r.leads,r.portal_open,r.flyer_download,r.qr_download,r.link_copy,r.link_click,r.form_open,pconv(r)??''];
+const P_HEAD=['Partner','DSA Code','Role','Status','Last signed in','Last lead','Leads (period)','Portal opens*','Flyer downloads*','QR downloads*','Links copied*','Link clicks*','Form opens*','Form to lead %*'];
+const fCsvRow=f=>[f.createdAt||'',f.id,f.name,f.dsaCode,styleName(f.style),headlineName(f.headline),f.clicks,f.opens,f.leads,fconv(f)??''];
+const F_HEAD=['Downloaded','Flyer ID','Partner','DSA Code','Design','Headline','QR scans','Form opens','Leads','Form to lead %'];
+// PDF (jsPDF + AutoTable, MIT, bundled in /vendor and loaded only when needed)
+const loadScript=src=>new Promise((res,rej)=>{if(document.querySelector(`script[src="${src}"]`))return res();const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=()=>rej(Error('Could not load the PDF generator.'));document.head.append(s);});
+const pdfText=v=>String(v??'').replace(/→/g,'->').replace(/[–—]/g,'-').replace(/·/g,'|').replace(/₹/g,'Rs ').replace(/[^\x20-\x7E\xA0-\xFF]/g,'');
+async function downloadPdf(){if(!usage)return;const btn=$('vhUsagePdf');const label=btn.textContent;btn.disabled=true;btn.textContent='Preparing PDF…';
+ try{await loadScript('/vendor/jspdf-2.5.2.umd.min.js');await loadScript('/vendor/jspdf-autotable-3.8.4.min.js');
+  const {jsPDF}=window.jspdf;const doc=new jsPDF({orientation:'landscape',unit:'pt',format:'a4',compress:true});const W=doc.internal.pageSize.getWidth(),M=36;
+  const period=$('vhUsageDays').selectedOptions[0].text,now=new Date().toLocaleString('en-IN');
+  doc.setFont('helvetica','bold');doc.setFontSize(18);doc.setTextColor(25);doc.text('NoBroker Loans - Partner Usage Report',M,46);
+  doc.setFont('helvetica','normal');doc.setFontSize(10);doc.setTextColor(100);
+  doc.text(pdfText(`Period: ${period}  |  Generated: ${now}  |  Timeline: ${scopeLabel()}`),M,64);
+  if(usage.trackingSince)doc.text(pdfText(`Columns marked * are tracked since ${fmtWhen(usage.trackingSince)}. Sign-ins and leads cover full history.`),M,78);
+  const all=usage.rows,sum=k=>all.reduce((n,r)=>n+(r[k]||0),0);
+  const tiles=[['Active partners',`${all.filter(activeIn).length} / ${all.filter(r=>r.role).length}`],['Leads submitted',String(sum('leads'))],['Flyers downloaded*',String(sum('flyer_download'))],['Link clicks | form opens*',`${sum('link_click')} | ${sum('form_open')}`]];
+  const tw=(W-2*M-30)/4;tiles.forEach(([t,v],i)=>{const x=M+i*(tw+10);doc.setDrawColor(230);doc.roundedRect(x,92,tw,52,6,6);doc.setFontSize(9);doc.setTextColor(110);doc.text(pdfText(t),x+10,108);doc.setFont('helvetica','bold');doc.setFontSize(18);doc.setTextColor(25);doc.text(pdfText(v),x+10,132);doc.setFont('helvetica','normal');});
+  const img=await timelinePng(series(usage.timeline,usage.days,scopeSeries()),{title:scopeLabel()});
+  const iw=W-2*M,ih=iw*img.h/img.w;doc.setFontSize(12);doc.setTextColor(25);doc.setFont('helvetica','bold');doc.text('Timeline',M,166);doc.setFont('helvetica','normal');
+  doc.addImage(img.data,'JPEG',M,174,iw,Math.min(ih,doc.internal.pageSize.getHeight()-174-M));
+  const tableOpts={styles:{fontSize:8,cellPadding:4},headStyles:{fillColor:[216,0,0],textColor:255},margin:{left:M,right:M}};
+  doc.addPage();doc.setFontSize(13);doc.setFont('helvetica','bold');doc.setTextColor(25);doc.text('Partners',M,40);
+  doc.autoTable({...tableOpts,startY:50,head:[P_HEAD.map(pdfText)],body:usageRows().map(r=>pCsvRow(r).map(v=>pdfText(v&&String(v).match(/^\d{4}-\d\d-\d\dT/)?new Date(v).toLocaleDateString('en-IN'):v)))});
+  const fr=flyerRows();let y=doc.lastAutoTable.finalY+28;if(y>doc.internal.pageSize.getHeight()-80){doc.addPage();y=40;}
+  doc.setFontSize(13);doc.setFont('helvetica','bold');doc.text('Flyer performance',M,y);
+  doc.autoTable({...tableOpts,startY:y+10,head:[F_HEAD.map(pdfText)],body:fr.length?fr.map(f=>fCsvRow(f).map(v=>pdfText(v&&String(v).match(/^\d{4}-\d\d-\d\dT/)?new Date(v).toLocaleDateString('en-IN'):v))):[['No flyers in this period','','','','','','','','','']]});
+  const pages=doc.getNumberOfPages();for(let i=1;i<=pages;i++){doc.setPage(i);doc.setFontSize(8);doc.setTextColor(140);doc.setFont('helvetica','normal');doc.text(`Confidential - NoBroker Loans | Page ${i} of ${pages}`,M,doc.internal.pageSize.getHeight()-16);}
+  doc.save(`Partner-Usage-${usage.days}d-${new Date().toISOString().slice(0,10)}.pdf`);}
+ catch(e){alert(e.message||'Could not create the PDF.');}
+ finally{btn.disabled=false;btn.textContent=label;}}
+if($('vhUsageDays')){
+ $('vhUsageDays').addEventListener('change',()=>{uScope={type:'all'};loadUsage();});$('vhUsageActivity').addEventListener('change',renderUsage);
+ for(const id of ['vhUsageTable','vhFlyerTable']){const h=$(id);h.addEventListener('input',e=>{if(e.target.matches('input[data-uf]'))onUsageFilter(e);});h.addEventListener('change',e=>{if(e.target.matches('select[data-uf]'))onUsageFilter(e);});
+  h.addEventListener('click',e=>{if(e.target.closest('thead'))return;const tr=e.target.closest('tr[data-scope-code],tr[data-scope-flyer]');if(!tr)return;
+   if(tr.dataset.scopeCode){const r=usage.rows.find(x=>x.dsaCode===tr.dataset.scopeCode);uScope=uScope.type==='partner'&&uScope.code===r.dsaCode?{type:'all'}:{type:'partner',code:r.dsaCode,label:`${r.name||r.dsaCode} (${r.dsaCode})`};}
+   else{const f=usage.flyers.find(x=>x.id===tr.dataset.scopeFlyer);uScope=uScope.type==='flyer'&&uScope.flyer===f.id?{type:'all'}:{type:'flyer',flyer:f.id,label:`${f.name||f.dsaCode}, ${styleName(f.style)}`};}
+   renderUsage();$('vhTimeline').scrollIntoView({behavior:'smooth',block:'nearest'});});}
+ $('vhTimelineAll').addEventListener('click',()=>{uScope={type:'all'};renderUsage();});
+ $('vhUsagePdf').addEventListener('click',downloadPdf);
+ $('vhUsageExport').addEventListener('click',()=>csvDownload(`Partner-Usage-${usage?.days||30}d.csv`,P_HEAD,usageRows().map(pCsvRow)));
+ $('vhFlyerExport').addEventListener('click',()=>csvDownload(`Flyer-Performance-${usage?.days||30}d.csv`,F_HEAD,flyerRows().map(fCsvRow)));}

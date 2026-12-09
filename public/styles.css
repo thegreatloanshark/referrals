@@ -331,3 +331,13 @@ body.vh-active .vh-main{min-width:0}
 .vh-usage-stats{margin-top:14px}
 .vh-usage-table td small{display:block;color:#78808b;font-size:11px;margin-top:2px}
 .vh-usage-flyers{margin-top:26px;padding-top:18px;border-top:1px solid #eeeef1}.vh-usage-flyers h3{margin:0;font-size:17px}
+
+/* Usage timeline + clickable rows */
+.vh-usage-timeline{margin:18px 0 6px;padding:14px 16px;border:1px solid #eeeef1;border-radius:14px;background:#fff}
+.vh-usage-timeline h3,.vh-usage-sub h3{margin:0;font-size:16px}
+.vh-usage-sub{margin-top:18px;align-items:flex-end}
+.ut-wrap{position:relative;margin-top:10px}.ut-bar.hover{fill:#8f0000}
+.ut-tip{position:absolute;z-index:5;pointer-events:none;background:#191919;color:#fff;font-size:12px;padding:6px 9px;border-radius:7px;white-space:nowrap}
+.vh-clickable tbody tr[data-scope-code],.vh-clickable tbody tr[data-scope-flyer]{cursor:pointer}
+.vh-clickable tbody tr:hover td{background:#fff7f7}.vh-row-sel td{background:#fdecee!important}
+.vh-usage-sub select{border:1px solid #e5e5e9;border-radius:8px;background:#fff;padding:9px 10px;font-size:13px}
