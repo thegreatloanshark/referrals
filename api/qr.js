@@ -1,5 +1,6 @@
 import QRCode from 'qrcode';
 import {verifyToken,rosterByCode,easyQrSlug,json} from '../lib/security.js';
+import {ownFlyer} from '../lib/usage.js';
 export default async function handler(req,res){
  if(req.method!=='GET')return json(res,405,{error:'Method not allowed'});
  let claim,profile;
@@ -9,7 +10,8 @@ export default async function handler(req,res){
  const origin=process.env.REFERRAL_PUBLIC_ORIGIN || 'https://nbloans-referrals.vercel.app';
  const host=new URL(origin);
  if(host.protocol!=='https:' && host.hostname!=='localhost')return json(res,503,{error:'Invalid referral origin'});
- const url=`${host.origin}/r/${easyQrSlug(profile)}`;
+ const flyer=await ownFlyer(req.query.f,profile.dsaCode);
+ const url=`${host.origin}/r/${easyQrSlug(profile)}${flyer?`?f=${flyer}`:''}`;
  const options={errorCorrectionLevel:'M',margin:5,width:1200,color:{dark:'#000000',light:'#FFFFFF'}};
  res.setHeader('Cache-Control','private, no-store');res.setHeader('X-Content-Type-Options','nosniff');
  if(req.query.format==='png'){

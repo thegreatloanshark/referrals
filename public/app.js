@@ -79,7 +79,16 @@ $('removePhoto').addEventListener('click',()=>{
 });
 $('shuffle').addEventListener('click',()=>{for(const id of ['style','headline','callout','cta']){const el=$(id);el.selectedIndex=Math.floor(Math.random()*el.options.length)}updatePhotoField();art()});
 function save(href,name){const a=document.createElement('a');a.href=href;a.download=name;document.body.appendChild(a);a.click();a.remove()}
-$('download').addEventListener('click',()=>{if(token&&qr&&!logo){$('editorNotice').textContent='The official brand logo has not loaded. Please refresh and try again.';return}if(token&&qr){art();track('flyer_download');save(canvas.toDataURL('image/png'),`NoBroker-Loans-Referral-${selected.name.replace(/[^a-z0-9]/gi,'-')}.png`)}});
+// Each download is registered as its own flyer; its QR carries ?f=<id> so the usage report can
+// match QR scans, form opens and leads to this exact flyer. Falls back to the normal QR if that fails.
+$('download').addEventListener('click',async()=>{if(token&&qr&&!logo){$('editorNotice').textContent='The official brand logo has not loaded. Please refresh and try again.';return}
+ if(!(token&&qr))return;const btn=$('download');btn.disabled=true;const keep=qr;let fid=null;
+ try{const r=await clerkFetch('/api/flyer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({style:$('style').value,headline:+$('headline').value,callout:+$('callout').value,cta:+$('cta').value,designation:isTeam()?TEAM_DESIGNATION:$('designation').value})});
+  if(r.ok){fid=(await r.json()).id;qr=await getImage('/api/qr?format=png&token='+encodeURIComponent(token)+'&f='+encodeURIComponent(fid));}}
+ catch{qr=keep;fid=null;}
+ if(!fid)track('flyer_download');
+ try{art();save(canvas.toDataURL('image/png'),`NoBroker-Loans-Referral-${selected.name.replace(/[^a-z0-9]/gi,'-')}${fid?'-'+fid:''}.png`);}
+ finally{qr=keep;art();btn.disabled=false;}});
 $('qrdownload').addEventListener('click',()=>{if(token)track('qr_download');if(token)save('/api/qr?token='+encodeURIComponent(token),'NoBroker-Loans-Referral-QR.svg')});
 $('copy').addEventListener('click',async()=>{if(!token)return;track('link_copy');await navigator.clipboard.writeText(shortReferralPath?`${location.origin}${shortReferralPath}`:`${location.origin}/form?ref=${encodeURIComponent(token)}`);$('editorNotice').textContent='Referral link copied.'});
 fetchLogo().then(art);

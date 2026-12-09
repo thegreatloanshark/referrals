@@ -1,5 +1,6 @@
 import {clerkFetch} from '/clerk-login.js';
 import {renderLeadMap} from '/india-map.js';
+import {HEADLINES} from '/creative-templates.js';
 // Records a partner action for usage reports (B2B portal analytics). Fire-and-forget.
 export function track(event,detail){clerkFetch('/api/track',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({event,detail})}).catch(()=>{});}
 const $=id=>document.getElementById(id);
@@ -179,21 +180,42 @@ export function mirrorFlyerPreview(){const source=document.getElementById('flyer
 let usage=null;
 const ago=iso=>{if(!iso)return 'Never';const m=(Date.now()-new Date(iso).getTime())/60000;if(m<60)return `${Math.max(1,Math.round(m))} min ago`;const h=m/60;if(h<24)return `${Math.round(h)} h ago`;const d=h/24;return d<30?`${Math.round(d)} day${Math.round(d)===1?'':'s'} ago`:new Date(iso).toLocaleDateString('en-IN');};
 const roleLabel=r=>r==='super_admin'?'Super Admin':r==='team'?'Team':r==='vh'?'VH':'—';
-const activeIn=r=>(r.portal_open+r.tab_view+r.flyer_download+r.qr_download+r.link_copy+r.csv_export)>0;
+const fmtWhen=iso=>new Date(iso).toLocaleString('en-IN',{day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'});
+const tracked=r=>r.portal_open+r.tab_view+r.flyer_download+r.qr_download+r.link_copy+r.csv_export;
+// Active in period: signed in / used the portal within the period (Clerk history or tracked activity).
+const activeIn=r=>tracked(r)>0||(!!r.lastActive&&!!usage&&r.lastActive>=usage.since);
+const signInLabel=r=>!r.signedUp?'Not signed up':r.lastSignIn?ago(r.lastSignIn):'Signed up, no sign-in yet';
 function usageRows(){if(!usage)return [];const q=($('vhUsageSearch')?.value||'').trim().toLowerCase(),a=$('vhUsageActivity')?.value||'all';
- return usage.rows.filter(r=>(!q||String(r.name).toLowerCase().includes(q)||r.dsaCode.toLowerCase().includes(q))&&(a==='all'||(a==='active'&&activeIn(r))||(a==='inactive'&&!activeIn(r))||(a==='never'&&!r.lastActive)))
+ return usage.rows.filter(r=>(!q||String(r.name).toLowerCase().includes(q)||r.dsaCode.toLowerCase().includes(q))&&(a==='all'||(a==='active'&&activeIn(r))||(a==='inactive'&&r.signedUp&&!activeIn(r))||(a==='never'&&!r.signedUp)))
   .sort((x,y)=>(y.lastActive||'').localeCompare(x.lastActive||'')||y.leads-x.leads||String(x.name).localeCompare(String(y.name)));}
 function renderUsage(){if(!usage)return;const rows=usageRows(),all=usage.rows,sum=k=>all.reduce((n,r)=>n+(r[k]||0),0);
- const tiles=[['Active partners',`${all.filter(activeIn).length} / ${all.filter(r=>r.role).length}`,'used the portal in this period'],['Flyers downloaded',sum('flyer_download'),'Creative Studio downloads'],['Referral link opens',sum('link_click')+' · '+sum('form_open'),'QR/link clicks · form opens'],['Leads submitted',sum('leads'),'in this period']];
- $('vhUsageStats').innerHTML=tiles.map(([t,v,s])=>`<div class="vh-stat"><span>${esc(t)}</span><strong>${esc(String(v))}</strong><small>${esc(s)}</small></div>`).join('');
- const conv=r=>r.form_open?`${Math.round(100*r.leads/r.form_open)}%`:'—';
- const body=rows.map(r=>`<tr><td><strong>${esc(r.name||'—')}</strong><small>${esc(r.dsaCode)} · ${esc(roleLabel(r.role))}${r.status&&r.status!=='Active'?' · '+esc(r.status):''}</small></td><td>${esc(ago(r.lastActive))}</td><td>${r.portal_open}</td><td>${r.flyer_download}</td><td>${r.qr_download}</td><td>${r.link_copy}</td><td>${r.link_click}</td><td>${r.form_open}</td><td><strong>${r.leads}</strong></td><td>${conv(r)}</td></tr>`).join('');
- $('vhUsageTable').innerHTML=`<div class="vh-table-scroll"><table class="vh-table vh-usage-table"><thead><tr><th>Partner</th><th>Last active</th><th>Portal opens</th><th>Flyer downloads</th><th>QR downloads</th><th>Links copied</th><th>Link clicks</th><th>Form opens</th><th>Leads</th><th>Form → Lead</th></tr></thead><tbody>${body||'<tr><td colspan="10" class="vh-empty">No partners match.</td></tr>'}</tbody></table></div>`;}
+ const since=usage.trackingSince?fmtWhen(usage.trackingSince):null;
+ const tiles=[['Active partners',`${all.filter(activeIn).length} / ${all.filter(r=>r.role).length}`,'signed in or used the portal in this period'],['Leads submitted',sum('leads'),'in this period'],['Flyers downloaded',sum('flyer_download'),since?`since ${since}`:'tracking not started'],['Referral link opens',sum('link_click')+' · '+sum('form_open'),since?`clicks · form opens since ${since}`:'tracking not started']];
+ $('vhUsageStats').innerHTML=tiles.map(([t,v,x])=>`<div class="vh-stat"><span>${esc(t)}</span><strong>${esc(String(v))}</strong><small>${esc(x)}</small></div>`).join('');
+ const note=$('vhUsageSince');if(note)note.textContent=since?`Columns marked * are tracked since ${since}, when activity tracking began. Sign-ins and leads cover full history.`:'Activity tracking has not recorded anything yet. Sign-ins and leads cover full history.';
+ const conv=r=>r.form_open?`${Math.round(100*r.leadsTracked/r.form_open)}%`:'—';
+ const body=rows.map(r=>`<tr><td><strong>${esc(r.name||'—')}</strong><small>${esc(r.dsaCode)} · ${esc(roleLabel(r.role))}${r.status&&r.status!=='Active'?' · '+esc(r.status):''}</small></td><td>${esc(signInLabel(r))}</td><td>${r.lastLead?esc(ago(r.lastLead)):'No leads yet'}</td><td><strong>${r.leads}</strong></td><td>${r.portal_open}</td><td>${r.flyer_download}</td><td>${r.qr_download}</td><td>${r.link_copy}</td><td>${r.link_click}</td><td>${r.form_open}</td><td>${conv(r)}</td></tr>`).join('');
+ renderFlyers();
+ $('vhUsageTable').innerHTML=`<div class="vh-table-scroll"><table class="vh-table vh-usage-table"><thead><tr><th>Partner</th><th>Last signed in</th><th>Last lead</th><th>Leads</th><th>Portal opens*</th><th>Flyer downloads*</th><th>QR downloads*</th><th>Links copied*</th><th>Link clicks*</th><th>Form opens*</th><th>Form → Lead*</th></tr></thead><tbody>${body||'<tr><td colspan="11" class="vh-empty">No partners match.</td></tr>'}</tbody></table></div>`;}
 async function loadUsage(){const days=$('vhUsageDays')?.value||'30';$('vhUsageTable').innerHTML='<p class="vh-muted">Loading…</p>';
  try{const r=await clerkFetch('/api/usage?days='+encodeURIComponent(days));const data=await r.json();if(!r.ok)throw Error(data.error||'Usage report unavailable.');usage=data;renderUsage();}
  catch(e){$('vhUsageTable').innerHTML=`<p class="vh-muted">${esc(e.message)}</p>`;}}
 if($('vhUsageDays')){$('vhUsageDays').addEventListener('change',loadUsage);$('vhUsageSearch').addEventListener('input',renderUsage);$('vhUsageActivity').addEventListener('change',renderUsage);
- $('vhUsageExport').addEventListener('click',()=>{const rows=usageRows();const head=['Partner','DSA Code','Role','Status','Last active','Portal opens','Flyer downloads','QR downloads','Links copied','Link clicks','Form opens','Leads','Form to lead %'];
-  const data=rows.map(r=>[r.name,r.dsaCode,roleLabel(r.role),r.status||'',r.lastActive||'',r.portal_open,r.flyer_download,r.qr_download,r.link_copy,r.link_click,r.form_open,r.leads,r.form_open?Math.round(100*r.leads/r.form_open):'']);
+ $('vhUsageExport').addEventListener('click',()=>{const rows=usageRows();const head=['Partner','DSA Code','Role','Status','Last signed in','Last lead','Leads (period)','Portal opens*','Flyer downloads*','QR downloads*','Links copied*','Link clicks*','Form opens*','Form to lead %*','* tracked since'];
+  const data=rows.map(r=>[r.name,r.dsaCode,roleLabel(r.role),r.status||'',r.signedUp?(r.lastSignIn||''):'Not signed up',r.lastLead||'',r.leads,r.portal_open,r.flyer_download,r.qr_download,r.link_copy,r.link_click,r.form_open,r.form_open?Math.round(100*r.leadsTracked/r.form_open):'',usage?.trackingSince||'']);
   const csv=[head,...data].map(row=>row.map(x=>'"'+String(x??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');
   const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=`Partner-Usage-${usage?.days||30}d.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);});}
+
+// ---- Flyer performance (each downloaded flyer has its own QR: ?f=<id>) ----
+const styleName=v=>{const o=[...($('style')?.options||[])].find(x=>x.value===v);return o?o.text:(v||'—');};
+const headlineName=i=>{const h=HEADLINES?.[i];return typeof h==='string'?h:(h&&(h.text||h.title||h.label||Object.values(h).find(x=>typeof x==='string')))||'—';};
+function flyerRows(){if(!usage?.flyers)return [];const q=($('vhUsageSearch')?.value||'').trim().toLowerCase();
+ return usage.flyers.filter(f=>!q||String(f.name).toLowerCase().includes(q)||f.dsaCode.toLowerCase().includes(q)||f.id.includes(q));}
+function renderFlyers(){const host=$('vhFlyerTable');if(!host||!usage)return;const rows=flyerRows();
+ const conv=f=>f.opens?`${Math.round(100*f.leads/f.opens)}%`:'—';
+ const body=rows.map(f=>`<tr><td><strong>${esc(f.createdAt?new Date(f.createdAt).toLocaleDateString('en-IN'):'—')}</strong><small>${esc(f.id)}</small></td><td><strong>${esc(f.name||'—')}</strong><small>${esc(f.dsaCode)}</small></td><td><strong>${esc(styleName(f.style))}</strong><small>${esc(headlineName(f.headline))}</small></td><td>${f.clicks}</td><td>${f.opens}</td><td><strong>${f.leads}</strong></td><td>${conv(f)}</td></tr>`).join('');
+ host.innerHTML=`<div class="vh-table-scroll"><table class="vh-table vh-usage-table"><thead><tr><th>Downloaded</th><th>Partner</th><th>Design</th><th>QR scans</th><th>Form opens</th><th>Leads</th><th>Form → Lead</th></tr></thead><tbody>${body||'<tr><td colspan="7" class="vh-empty">No flyers downloaded in this period yet.</td></tr>'}</tbody></table></div>`;}
+if($('vhFlyerExport'))$('vhFlyerExport').addEventListener('click',()=>{const head=['Downloaded','Flyer ID','Partner','DSA Code','Design','Headline','QR scans','Form opens','Leads','Form to lead %'];
+ const data=flyerRows().map(f=>[f.createdAt||'',f.id,f.name,f.dsaCode,styleName(f.style),headlineName(f.headline),f.clicks,f.opens,f.leads,f.opens?Math.round(100*f.leads/f.opens):'']);
+ const csv=[head,...data].map(row=>row.map(x=>'"'+String(x??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');
+ const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=`Flyer-Performance-${usage?.days||30}d.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);});

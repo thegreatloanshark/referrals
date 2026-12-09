@@ -1,6 +1,7 @@
 import { verifyToken,json,restrictOrigin,rosterByCode } from '../lib/security.js';
 import { db } from '../lib/supabase-server.js';
 import { classifyDuplicate } from '../lib/duplicates.js';
+import { ownFlyer } from '../lib/usage.js';
 const fields=['referrerName','referrerDsaCode','referrerMobile','referrerEmail','referrerCity','referredName','referredMobile','referredEmail','referredCity'];
 const trim=v=>typeof v==='string'?v.trim():'';
 export default async function handler(req,res){
@@ -23,6 +24,7 @@ export default async function handler(req,res){
     utm_source:attribution.utm_source||null,utm_medium:attribution.utm_medium||null,
     utm_campaign:attribution.utm_campaign||null,utm_content:attribution.utm_content||null,utm_term:attribution.utm_term||null,
     landing_url:'/form',form_answers:{...answers,consent:true},stage_flags:{lead_created:true}, duplicate_label:duplicate.label,original_lead_id:duplicate.originalLeadId,referral_payout_generated:duplicate.label==='Duplicate'?'Not Qualified for Payout':'Pending'};
+  const flyer=await ownFlyer(body.f,attribution.code);if(flyer)row.flyer_id=flyer;
   const saved=await db('referral_leads',{method:'POST',body:row});
   return json(res,201,{success:true,leadId:saved?.[0]?.id||null});
  }catch(e){console.error('Lead creation failed',e.message);return json(res,503,{error:'Could not save the referral. Please try again.'});}
