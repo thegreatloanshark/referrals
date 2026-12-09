@@ -1,5 +1,5 @@
 import {renderCreative,isPhotoFree,DESIGNATIONS,TEAM_DESIGNATION,TEAM_FLYER_NAME,HEADLINES,CALLOUTS,DEFAULT_CALLOUT_INDEX,DESCRIPTION,CONTACT_LINE,TEAM_CONTACT_LINE} from "/creative-templates.js";
-import {loadReferralDashboard,mirrorFlyerPreview} from "/dashboard.js";
+import {loadReferralDashboard,mirrorFlyerPreview,track} from "/dashboard.js";
 import {initializeClerk,clerkFetch} from "/clerk-login.js";
 const CTAS=['Refer Now','Share Your Referral','Start Referring','Refer & Earn','Scan to Refer'];
 const $=id=>document.getElementById(id);const canvas=$('flyer'),c=canvas.getContext('2d');
@@ -79,7 +79,7 @@ $('removePhoto').addEventListener('click',()=>{
 });
 $('shuffle').addEventListener('click',()=>{for(const id of ['style','headline','callout','cta']){const el=$(id);el.selectedIndex=Math.floor(Math.random()*el.options.length)}updatePhotoField();art()});
 function save(href,name){const a=document.createElement('a');a.href=href;a.download=name;document.body.appendChild(a);a.click();a.remove()}
-$('download').addEventListener('click',()=>{if(token&&qr&&!logo){$('editorNotice').textContent='The official brand logo has not loaded. Please refresh and try again.';return}if(token&&qr){art();save(canvas.toDataURL('image/png'),`NoBroker-Loans-Referral-${selected.name.replace(/[^a-z0-9]/gi,'-')}.png`)}});
-$('qrdownload').addEventListener('click',()=>{if(token)save('/api/qr?token='+encodeURIComponent(token),'NoBroker-Loans-Referral-QR.svg')});
-$('copy').addEventListener('click',async()=>{if(!token)return;await navigator.clipboard.writeText(shortReferralPath?`${location.origin}${shortReferralPath}`:`${location.origin}/form?ref=${encodeURIComponent(token)}`);$('editorNotice').textContent='Referral link copied.'});
+$('download').addEventListener('click',()=>{if(token&&qr&&!logo){$('editorNotice').textContent='The official brand logo has not loaded. Please refresh and try again.';return}if(token&&qr){art();track('flyer_download');save(canvas.toDataURL('image/png'),`NoBroker-Loans-Referral-${selected.name.replace(/[^a-z0-9]/gi,'-')}.png`)}});
+$('qrdownload').addEventListener('click',()=>{if(token)track('qr_download');if(token)save('/api/qr?token='+encodeURIComponent(token),'NoBroker-Loans-Referral-QR.svg')});
+$('copy').addEventListener('click',async()=>{if(!token)return;track('link_copy');await navigator.clipboard.writeText(shortReferralPath?`${location.origin}${shortReferralPath}`:`${location.origin}/form?ref=${encodeURIComponent(token)}`);$('editorNotice').textContent='Referral link copied.'});
 fetchLogo().then(art);

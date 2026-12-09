@@ -3,6 +3,7 @@ import {actor} from '../lib/actor.js';
 import {db} from '../lib/supabase-server.js';
 import {qualityFor} from '../lib/lead-quality.js';
 import {leadGeo} from '../lib/india-geo.js';
+import {canViewUsage} from '../lib/usage.js';
 export default async function handler(req,res){
  if(req.method!=='GET')return json(res,405,{error:'Method not allowed'});
  try{
@@ -40,6 +41,6 @@ export default async function handler(req,res){
    const current=flags.already_in_system===true?'already_in_system':flags.business_started===true?'business_started':flags.onboarded===true?'onboarded':'lead_created';
    counts[current]++;
   }
-  return json(res,200,{role:viewer.role,scope:superAdmin?{type:states.length?'states':'pan_india',states}:{type:'own'},profile:{name:viewer.profile.name,dsaCode:viewer.dsaCode},counts,leads:safeRows});
+  return json(res,200,{canViewUsage:canViewUsage(viewer),role:viewer.role,scope:superAdmin?{type:states.length?'states':'pan_india',states}:{type:'own'},profile:{name:viewer.profile.name,dsaCode:viewer.dsaCode},counts,leads:safeRows});
  }catch(e){console.error('Dashboard failed',e?.message);return json(res,503,{error:'Unable to load dashboard.'});}
 }
