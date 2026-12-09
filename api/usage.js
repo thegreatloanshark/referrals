@@ -5,7 +5,7 @@
 //    tracking began, so the response says when that was and conversion uses the same window.
 import {json} from '../lib/security.js';
 import {actor} from '../lib/actor.js';
-import {db,usageReport} from '../lib/supabase-server.js';
+import {db,usageReport,usageDaily} from '../lib/supabase-server.js';
 import {canViewUsage} from '../lib/usage.js';
 import {clerkBackend} from '../lib/clerk-auth.js';
 const DAY=86400000;
@@ -65,6 +65,15 @@ export default async function handler(req,res){
   for(const f of flyers.values()){const r=rows.get(f.dsa_code);if(r){r.flyer_clicks+=f.clicks;r.flyer_leads+=f.leads;}}
   const flyerList=[...flyers.values()].map(f=>({id:f.id,dsaCode:f.dsa_code,name:rows.get(f.dsa_code)?.name||'',createdAt:iso(f.created_at),style:f.style,headline:f.headline,callout:f.callout,cta:f.cta,designation:f.designation,clicks:f.clicks,opens:f.opens,leads:f.leads}))
    .sort((a,b)=>b.leads-a.leads||b.clicks-a.clicks||String(b.createdAt).localeCompare(String(a.createdAt)));
-  return json(res,200,{days,since:sinceIso,until:until.toISOString(),trackingSince,rows:[...rows.values()],flyers:flyerList});
+  // Timeline: compact daily rows [IST day, DSA code, flyer id|null, metric, count]. Leads come from the
+  // referral records (full history); the other metrics only exist since tracking began.
+  const istDay=t=>new Date(new Date(t).getTime()+330*60000).toISOString().slice(0,10);
+  const timeline=[];
+  for(const d of await usageDaily(sinceIso,until.toISOString()).catch(e=>{console.error('Usage timeline',e?.message);return [];}))
+   timeline.push([String(d.day).slice(0,10),d.dsa_code,d.flyer||null,d.event,Number(d.n)||0]);
+  const leadDays=new Map();
+  for(const l of leads||[]){const at=iso(l.created_at);if(!l.dsa_code||!at||at<sinceIso)continue;const k=[istDay(at),l.dsa_code,l.flyer_id||null].join('|');leadDays.set(k,(leadDays.get(k)||0)+1);}
+  for(const [k,n] of leadDays){const [day,code,flyer]=k.split('|');timeline.push([day,code,flyer||null,'lead',n]);}
+  return json(res,200,{days,since:sinceIso,until:until.toISOString(),trackingSince,rows:[...rows.values()],flyers:flyerList,timeline});
  }catch(e){console.error('Usage report failed',e?.message);return json(res,503,{error:'Usage report unavailable.'});}
 }
