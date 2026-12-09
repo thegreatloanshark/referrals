@@ -1,5 +1,6 @@
 import {resolveAuthorizedProfile} from '../lib/clerk-auth.js';
 import {issueToken,easyQrSlug,json,restrictOrigin} from '../lib/security.js';
+import {logUsage} from '../lib/usage.js';
 
 const errors={
   inactive_account:"Your Clerk account is inactive. Contact the administrator.",
@@ -17,6 +18,7 @@ export default async function handler(req,res){
     const {profile,reason}=await resolveAuthorizedProfile(req);
     if(!profile) return json(res,403,{error:errors[reason]||'Access restricted to approved Vertical Heads.',code:reason||'access_denied'});
     const token=issueToken(profile);
+    await logUsage(profile.dsaCode,'portal_open',req);
     return json(res,200,{
       shortReferralPath:`/r/${easyQrSlug(profile)}`,
       profile:{name:profile.name,mobile:profile.mobile,dsaCode:profile.dsaCode,designation:profile.designation||'Vertical Head'},token

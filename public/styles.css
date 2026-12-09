@@ -324,3 +324,9 @@ body.vh-active .vh-main{min-width:0}
 .vh-col-filters input::placeholder{color:#9a9aa2}
 .vh-col-clear{border:0;background:none;color:#d80000;font-weight:700;font-size:12px;cursor:pointer;padding:6px 4px;white-space:nowrap}
 .vh-col-clear:hover{text-decoration:underline}
+
+/* Partner usage report */
+.vh-usage-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.vh-usage-tools select{border:1px solid #e5e5e9;border-radius:8px;background:#fff;padding:9px 10px;font-size:13px}
+.vh-usage-stats{margin-top:14px}
+.vh-usage-table td small{display:block;color:#78808b;font-size:11px;margin-top:2px}

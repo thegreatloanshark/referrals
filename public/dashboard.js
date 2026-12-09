@@ -1,5 +1,7 @@
 import {clerkFetch} from '/clerk-login.js';
 import {renderLeadMap} from '/india-map.js';
+// Records a partner action for usage reports (B2B portal analytics). Fire-and-forget.
+export function track(event,detail){clerkFetch('/api/track',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({event,detail})}).catch(()=>{});}
 const $=id=>document.getElementById(id);
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const labels={lead_created:'Lead Created',onboarded:'Lead Onboarded',business_started:'Business Started',already_in_system:'Existing Partner'};
@@ -10,8 +12,10 @@ function showTab(next){
  active=next;
  if(window.matchMedia('(max-width:780px)').matches){$('vhDashboardShell')?.classList.add('vh-sidebar-closed');const b=$('vhSidebarBackdrop');if(b)b.hidden=true;$('vhToggleSidebar')?.setAttribute('aria-expanded','false');}
  document.querySelectorAll('[data-vh-tab]').forEach(el=>{el.classList.toggle('active',el.closest('.vh-nav')&&el.dataset.vhTab===next);});
- for(const tab of ['overview','referrals','creative','settings'])$('vh-'+tab)?.classList.toggle('active',tab===next);
+ for(const tab of ['overview','referrals','creative','settings','usage'])$('vh-'+tab)?.classList.toggle('active',tab===next);
  if(next==='referrals')renderAll();
+ if(next==='usage')loadUsage();
+ track('tab_view',next);
 }
 const referralAnswer=(lead,...keys)=>{for(const key of keys){const value=lead.form_answers?.[key];if(value!==undefined&&value!==null&&value!=='')return value;}return '—';};
 const referrerCode=lead=>lead.referrer_dsa_code||referralAnswer(lead,'referrerDsaCode','referrer_dsa_code');
@@ -101,7 +105,7 @@ function updateMap(){const host=$('vhGeoMap');if(!host)return;const on=role==='s
  const st=$('vhStateFilter').value,ct=$('vhCityFilter').value;
  renderLeadMap(host,{leads:baseLeads(),state:st==='all'||st===UNMAPPED?null:st,city:ct==='all'?null:ct,onState:pickState,onCity:pickCity}).catch(e=>{console.error(e);host.hidden=true;});}
 function render(data){
- headSig='';role=data.role||'vh';scope=data.scope||{type:role==='super_admin'?'pan_india':'own'};leads=Array.isArray(data.leads)?data.leads:[];setupGeoFilters();
+ headSig='';role=data.role||'vh';const un=$('vhUsageNav');if(un)un.hidden=!data.canViewUsage;scope=data.scope||{type:role==='super_admin'?'pan_india':'own'};leads=Array.isArray(data.leads)?data.leads:[];setupGeoFilters();
  // Derive a mutually exclusive split from authorized rows, also compatible with an older API response.
  const split={lead_created:0,onboarded:0,business_started:0,already_in_system:0};
  for(const lead of leads)split[stage(lead)]++;
@@ -144,8 +148,8 @@ function install(){if(window.__vhDashboardInstalled)return;window.__vhDashboardI
  $('vhCloseSidebar').addEventListener('click',()=>setSidebar(true,false));
  backdrop.addEventListener('click',()=>setSidebar(true,false));
  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&mobile())setSidebar(true,false)});
- $('vhCopyLink').addEventListener('click',async()=>{if(!token)return;await navigator.clipboard.writeText(shortReferralPath?`${location.origin}${shortReferralPath}`:`${location.origin}/form?ref=${encodeURIComponent(token)}`);$('vhCopyLink').textContent='Copied!';});
- $('vhExport').addEventListener('click',()=>{
+ $('vhCopyLink').addEventListener('click',async()=>{track('link_copy');if(!token)return;await navigator.clipboard.writeText(shortReferralPath?`${location.origin}${shortReferralPath}`:`${location.origin}/form?ref=${encodeURIComponent(token)}`);$('vhCopyLink').textContent='Copied!';});
+ $('vhExport').addEventListener('click',()=>{track('csv_export');
   const admin=role==='super_admin';
   const fields=['Lead ID','Created At','VH Code','Referrer DSA Code','Referred Name','Referred Email','Lead Status','Duplicate Status','Referral Payout Generated','Exact First File Amount',...(admin?['First File Band','First File Grade','Referred City','Referred State','Referrer City','Referrer State']:[])];
   const data=filteredLeads().map(l=>[l.id,l.created_at,l.dsa_code,referrerCode(l),leadName(l),referralAnswer(l,'referredEmail','referred_email'),labels[stage(l)],l.duplicate_label||'New',l.referral_payout_generated||'Pending',l.first_file_amount??'',...(admin?[l.first_file_quality?.band||'',l.first_file_quality?.grade||'',l.geo?.referred?.city||'',l.geo?.referred?.state||'Unmapped',l.geo?.referrer?.city||'',l.geo?.referrer?.state||'Unmapped']:[])]);
@@ -170,3 +174,26 @@ export async function loadReferralDashboard(profile,referralToken,shortPath){
 // The artwork remains rendered by app.js; this avoids generating any new
 // brand assets or QR data from untrusted frontend fields.
 export function mirrorFlyerPreview(){const source=document.getElementById('flyer'),target=document.getElementById('vhHeroPreview');if(!source||!target)return;const c=target.getContext('2d');c.clearRect(0,0,target.width,target.height);c.drawImage(source,0,0,target.width,target.height);}
+
+// ---- Partner usage report (only rendered for viewers the server allows) ----
+let usage=null;
+const ago=iso=>{if(!iso)return 'Never';const m=(Date.now()-new Date(iso).getTime())/60000;if(m<60)return `${Math.max(1,Math.round(m))} min ago`;const h=m/60;if(h<24)return `${Math.round(h)} h ago`;const d=h/24;return d<30?`${Math.round(d)} day${Math.round(d)===1?'':'s'} ago`:new Date(iso).toLocaleDateString('en-IN');};
+const roleLabel=r=>r==='super_admin'?'Super Admin':r==='team'?'Team':r==='vh'?'VH':'—';
+const activeIn=r=>(r.portal_open+r.tab_view+r.flyer_download+r.qr_download+r.link_copy+r.csv_export)>0;
+function usageRows(){if(!usage)return [];const q=($('vhUsageSearch')?.value||'').trim().toLowerCase(),a=$('vhUsageActivity')?.value||'all';
+ return usage.rows.filter(r=>(!q||String(r.name).toLowerCase().includes(q)||r.dsaCode.toLowerCase().includes(q))&&(a==='all'||(a==='active'&&activeIn(r))||(a==='inactive'&&!activeIn(r))||(a==='never'&&!r.lastActive)))
+  .sort((x,y)=>(y.lastActive||'').localeCompare(x.lastActive||'')||y.leads-x.leads||String(x.name).localeCompare(String(y.name)));}
+function renderUsage(){if(!usage)return;const rows=usageRows(),all=usage.rows,sum=k=>all.reduce((n,r)=>n+(r[k]||0),0);
+ const tiles=[['Active partners',`${all.filter(activeIn).length} / ${all.filter(r=>r.role).length}`,'used the portal in this period'],['Flyers downloaded',sum('flyer_download'),'Creative Studio downloads'],['Referral link opens',sum('link_click')+' · '+sum('form_open'),'QR/link clicks · form opens'],['Leads submitted',sum('leads'),'in this period']];
+ $('vhUsageStats').innerHTML=tiles.map(([t,v,s])=>`<div class="vh-stat"><span>${esc(t)}</span><strong>${esc(String(v))}</strong><small>${esc(s)}</small></div>`).join('');
+ const conv=r=>r.form_open?`${Math.round(100*r.leads/r.form_open)}%`:'—';
+ const body=rows.map(r=>`<tr><td><strong>${esc(r.name||'—')}</strong><small>${esc(r.dsaCode)} · ${esc(roleLabel(r.role))}${r.status&&r.status!=='Active'?' · '+esc(r.status):''}</small></td><td>${esc(ago(r.lastActive))}</td><td>${r.portal_open}</td><td>${r.flyer_download}</td><td>${r.qr_download}</td><td>${r.link_copy}</td><td>${r.link_click}</td><td>${r.form_open}</td><td><strong>${r.leads}</strong></td><td>${conv(r)}</td></tr>`).join('');
+ $('vhUsageTable').innerHTML=`<div class="vh-table-scroll"><table class="vh-table vh-usage-table"><thead><tr><th>Partner</th><th>Last active</th><th>Portal opens</th><th>Flyer downloads</th><th>QR downloads</th><th>Links copied</th><th>Link clicks</th><th>Form opens</th><th>Leads</th><th>Form → Lead</th></tr></thead><tbody>${body||'<tr><td colspan="10" class="vh-empty">No partners match.</td></tr>'}</tbody></table></div>`;}
+async function loadUsage(){const days=$('vhUsageDays')?.value||'30';$('vhUsageTable').innerHTML='<p class="vh-muted">Loading…</p>';
+ try{const r=await clerkFetch('/api/usage?days='+encodeURIComponent(days));const data=await r.json();if(!r.ok)throw Error(data.error||'Usage report unavailable.');usage=data;renderUsage();}
+ catch(e){$('vhUsageTable').innerHTML=`<p class="vh-muted">${esc(e.message)}</p>`;}}
+if($('vhUsageDays')){$('vhUsageDays').addEventListener('change',loadUsage);$('vhUsageSearch').addEventListener('input',renderUsage);$('vhUsageActivity').addEventListener('change',renderUsage);
+ $('vhUsageExport').addEventListener('click',()=>{const rows=usageRows();const head=['Partner','DSA Code','Role','Status','Last active','Portal opens','Flyer downloads','QR downloads','Links copied','Link clicks','Form opens','Leads','Form to lead %'];
+  const data=rows.map(r=>[r.name,r.dsaCode,roleLabel(r.role),r.status||'',r.lastActive||'',r.portal_open,r.flyer_download,r.qr_download,r.link_copy,r.link_click,r.form_open,r.leads,r.form_open?Math.round(100*r.leads/r.form_open):'']);
+  const csv=[head,...data].map(row=>row.map(x=>'"'+String(x??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');
+  const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=`Partner-Usage-${usage?.days||30}d.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);});}
