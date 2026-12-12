@@ -14,7 +14,7 @@ export default async function handler(req,res){
   // Read every page in the authorized scope so totals are not silently capped at 1,000.
   let rows=[];const pageSize=1000;
   for(let offset=0;;){
-   const page=await db('referral_leads',{filter:`select=id,created_at,dsa_code,referrer_dsa_code,form_answers,stage_flags,duplicate_label,referral_payout_generated,first_file_amount,updated_at&order=created_at.desc,id.desc&limit=${pageSize}&offset=${offset}${scope}`});
+   const page=await db('referral_leads',{filter:`select=id,created_at,dsa_code,referrer_dsa_code,form_answers,stage_flags,sheet_extra,duplicate_label,referral_payout_generated,first_file_amount,updated_at&order=created_at.desc,id.desc&limit=${pageSize}&offset=${offset}${scope}`});
    rows.push(...page);if(page.length<pageSize)break;offset+=page.length;
   }
   // Super Admin geography: a state-tagged Super Admin (column G) sees leads whose referred
@@ -30,15 +30,17 @@ export default async function handler(req,res){
   }
   // Exact amount is exposed only inside an already authorized, owner-scoped response.
   // Ordinary VH UI reveals it in Details; only Super Admin gets band/grade.
-  const safeRows=rows.map(({first_file_amount,...lead})=>({
+  const safeRows=rows.map(({first_file_amount,sheet_extra,...lead})=>({
      ...lead, first_file_amount,
+     // Only the rejection reason leaves the server; other operator-only Sheet fields stay private.
+     ...(lead.stage_flags?.rejected===true&&sheet_extra?.rejection_reason?{rejection_reason:String(sheet_extra.rejection_reason).slice(0,80)}:{}),
      ...(superAdmin?{geo:geo.get(lead.id)}:{}),
      ...(viewer.role==='super_admin'?{first_file_quality:lead.stage_flags?.business_started?qualityFor(first_file_amount):{band:null,grade:null}}:{})
   }));
-  const counts={total:rows.length,lead_created:0,onboarded:0,business_started:0,already_in_system:0};
+  const counts={total:rows.length,lead_created:0,onboarding_in_progress:0,onboarded:0,business_started:0,already_in_system:0,rejected:0};
   for(const lead of rows){
    const flags=lead.stage_flags||{};
-   const current=flags.already_in_system===true?'already_in_system':flags.business_started===true?'business_started':flags.onboarded===true?'onboarded':'lead_created';
+   const current=flags.rejected===true?'rejected':flags.already_in_system===true?'already_in_system':flags.business_started===true?'business_started':flags.onboarded===true?'onboarded':flags.onboarding_in_progress===true?'onboarding_in_progress':'lead_created';
    counts[current]++;
   }
   return json(res,200,{canViewUsage:canViewUsage(viewer),role:viewer.role,scope:superAdmin?{type:states.length?'states':'pan_india',states}:{type:'own'},profile:{name:viewer.profile.name,dsaCode:viewer.dsaCode},counts,leads:safeRows});

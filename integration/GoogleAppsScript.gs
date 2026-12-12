@@ -3,7 +3,9 @@
  * Run syncReferrals only after deploying matching V15 API + Supabase migration.
  */
 const FIXED = ['Lead ID','VH Code','VH Name','Referrer Name','Referrer DSA Code','Referrer Mobile','Referrer Email','Referrer City','Referred Name','Referred Mobile','Referred Email','Referred City','Lead Status','First File Amount (INR)','First File Status','Referral Payout Generated','Last Updated','Total Timeline','Duplicate Label','Original Lead ID','Created At','Token Fingerprint','Landing URL','Consent','UTM Source','UTM Medium','UTM Campaign','UTM Content','UTM Term'];
-const STAGES=['Lead Created','Lead Onboarded','Business Started','Existing Partner'];
+const STAGES=['Lead Created','Onboarding in Progress','Lead Onboarded','Business Started','Existing Partner','Rejected'];
+// Optional operator column, created automatically to the right of the existing columns. Shown to the VH for Rejected leads.
+const REASON_HEADER='Rejection Reason',REJECTION_REASONS=['Incorrect information','Duplicate entry','Invalid submission','Other'];
 const LEGACY_STAGES={'Already in System':'Existing Partner','Already Onboarded':'Existing Partner'}; // old names, converted in the Sheet on the next sync
 const FILE_STATUSES=['File Disbursed','Paid on FastPay'];
 function prop(k){const v=PropertiesService.getScriptProperties().getProperty(k);if(!v)throw Error('Missing Script Property '+k);return v;}
@@ -12,7 +14,15 @@ function sheet(){const sh=spreadsheet().getSheetByName('Database');if(!sh)throw 
 function api(action,payload){const base=prop('REFERRAL_API_BASE').replace(/\/$/,'');if(!/^https:\/\/[-a-z0-9.]+$/i.test(base))throw Error('Bad API base');const r=UrlFetchApp.fetch(base+'/api/internal/sheet-sync',{method:'post',contentType:'application/json',payload:JSON.stringify(Object.assign({action},payload||{})),headers:{'x-sync-secret':prop('SHEET_SYNC_SECRET')},muteHttpExceptions:true});if(r.getResponseCode()<200||r.getResponseCode()>299)throw Error('Referral sync failed: '+r.getResponseCode()+' '+r.getContentText().slice(0,180));return JSON.parse(r.getContentText());}
 function headers(sh){const h=sh.getRange(1,1,1,FIXED.length).getDisplayValues()[0];if(FIXED.some((name,i)=>h[i]!==name))throw Error('Database headers do not match approved V15 schema. No changes made.');return h;}
 function safeCell(v){const t=String(v==null?'':v);return /^[=+@\-\t\r]/.test(t)?"'"+t:t;}
-function leadStatus(lead){return lead.stage_flags?.already_in_system?'Existing Partner':lead.stage_flags?.business_started?'Business Started':lead.stage_flags?.onboarded?'Lead Onboarded':'Lead Created';}
+function leadStatus(lead){const f=lead.stage_flags||{};return f.rejected?'Rejected':f.already_in_system?'Existing Partner':f.business_started?'Business Started':f.onboarded?'Lead Onboarded':f.onboarding_in_progress?'Onboarding in Progress':'Lead Created';}
+// 1-based column of 'Rejection Reason'; adds it (with its dropdown) after the last used column if missing.
+function reasonColumn(sh){const last=Math.max(sh.getLastColumn(),FIXED.length);const h=sh.getRange(1,1,1,last).getDisplayValues()[0];let c=h.indexOf(REASON_HEADER)+1;
+ if(!c){c=last+1;if(c>sh.getMaxColumns())sh.insertColumnsAfter(sh.getMaxColumns(),c-sh.getMaxColumns());sh.getRange(1,c).setValue(REASON_HEADER);console.log('Added column '+REASON_HEADER+' at column '+c);}
+ try{const cur=sh.getRange(2,c).getDataValidation(),vals=cur&&cur.getCriteriaType()===SpreadsheetApp.DataValidationCriteria.VALUE_IN_LIST?cur.getCriteriaValues()[0]:null;
+  if(!(vals&&vals.length===REJECTION_REASONS.length&&REJECTION_REASONS.every((s,i)=>vals[i]===s)))sh.getRange(2,c,Math.max(sh.getMaxRows()-1,1),1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(REJECTION_REASONS,true).setAllowInvalid(false).build());
+ }catch(e){console.log('Rejection Reason dropdown not updated: '+e.message);}
+ return c;}
+function reasonValues(sh,rc,n){return n>0?sh.getRange(2,rc,n,1).getDisplayValues().map(x=>String(x[0]).trim()):[];}
 function baseRow(lead,h){const a=lead.form_answers||{};const payout=lead.referral_payout_generated||'';const fileStatus=lead.sheet_extra?.first_file_status||'';const start=Date.parse(lead.created_at||'');const end=Date.parse(lead.referral_payout_generated_at||'');const days=Number.isFinite(start)&&Number.isFinite(end)&&payout==='Yes'?Math.max(0,Math.floor((end-start)/86400000)):'';const m={
  'Lead ID':lead.id,'VH Code':lead.dsa_code,'VH Name':lead.vh_name||'',
  'Referrer Name':a.referrerName,'Referrer DSA Code':lead.referrer_dsa_code||a.referrerDsaCode||'',
@@ -26,8 +36,8 @@ function baseRow(lead,h){const a=lead.form_answers||{};const payout=lead.referra
  'UTM Source':lead.utm_source,'UTM Medium':lead.utm_medium,'UTM Campaign':lead.utm_campaign,'UTM Content':lead.utm_content,'UTM Term':lead.utm_term
  };return h.map(key=>safeCell(m[key]));}
 function fingerprint(v){return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,JSON.stringify(v)).map(b=>('0'+(b&255).toString(16)).slice(-2)).join('');}
-function readSheetEdits(sh,h){
- const n=sh.getLastRow()-1;if(n<=0)return;const rows=sh.getRange(2,1,n,h.length).getDisplayValues();
+function readSheetEdits(sh,h,rc){
+ const n=sh.getLastRow()-1;if(n<=0)return;const rows=sh.getRange(2,1,n,h.length).getDisplayValues(),reasons=reasonValues(sh,rc,n);
  const props=PropertiesService.getScriptProperties();const col=Object.fromEntries(h.map((k,i)=>[k,i]));
  rows.forEach((row,i)=>{const id=row[col['Lead ID']];if(!/^[0-9a-f-]{36}$/i.test(id))return;
   try{
@@ -40,6 +50,8 @@ function readSheetEdits(sh,h){
   const data={};if(status)data.leadStatus=status;if(firstStatus)data.firstFileStatus=firstStatus;
   if(payout)data.referralPayoutGenerated=payout;
   if(amount)data.firstFileAmount=amount;
+  const reason=reasons[i]||'';if(reason&&!REJECTION_REASONS.includes(reason))throw Error('Invalid Rejection Reason for '+id);
+  if(reason||status==='Rejected')data.rejectionReason=reason;
   const hash=fingerprint(data),k='v15entry_'+id;if(props.getProperty(k)===hash)return;
   api('update',Object.assign({leadId:id},data));props.setProperty(k,hash);
   }catch(e){console.log('Row '+(i+2)+' (Lead '+id.slice(0,8)+'): edit not saved, will retry next run: '+e.message);}
@@ -74,7 +86,7 @@ function sameCell(have,want){
  const na=a.replace(/,/g,''),nb=b.replace(/,/g,'');if(na!==''&&nb!==''&&!isNaN(na)&&!isNaN(nb))return Number(na)===Number(nb);
  return false;
 }
-function reconcileReferrals(sh,h){
+function reconcileReferrals(sh,h,rc){
  const leads=allLeads(),n=sh.getLastRow()-1,rows=n>0?sh.getRange(2,1,n,h.length).getDisplayValues():[];
  const idx=new Map(),dupRows=[],noIdRows=[];
  rows.forEach((r,i)=>{const id=r[0].trim();if(!id){if(r.some(x=>String(x).trim()))noIdRows.push(i+2);return;}if(idx.has(id))dupRows.push(i+2);else idx.set(id,i);});
@@ -89,6 +101,9 @@ function reconcileReferrals(sh,h){
   }
  }
  if(append.length)sh.getRange(nextLeadRow(sh),1,append.length,h.length).setValues(append);
+ if(rc){const want=new Map(leads.filter(l=>l?.stage_flags?.rejected&&l.sheet_extra?.rejection_reason).map(l=>[l.id,l.sheet_extra.rejection_reason]));
+  if(want.size){const m=sh.getLastRow()-1,ids=m>0?sh.getRange(2,1,m,1).getDisplayValues():[],rs=reasonValues(sh,rc,m);
+   ids.forEach((r,i)=>{const w=want.get(String(r[0]).trim());if(w&&!rs[i]&&REJECTION_REASONS.includes(w)){sh.getRange(i+2,rc).setValue(w);fixed++;}});}}
  const unknownRows=[];idx.forEach((i,id)=>{if(!known.has(id))unknownRows.push(i+2);});
  const report='Reconcile: '+leads.length+' leads in Supabase; re-added '+append.length+' missing row(s); repaired '+fixed+' cell(s)'+
   (unknownRows.length?'; Lead ID not in Supabase at rows '+unknownRows.join(', '):'')+
@@ -96,7 +111,7 @@ function reconcileReferrals(sh,h){
   (noIdRows.length?'; rows without Lead ID: '+noIdRows.join(', '):'');
  console.log(report);return {added:append.length,fixed,unknownRows,dupRows,noIdRows};
 }
-// Keeps the Lead Status column's dropdown in step with STAGES (adds 'Existing Partner').
+// Keeps the Lead Status column's dropdown in step with STAGES.
 // Only rewrites the rule when its options differ, so normal runs change nothing.
 function ensureLeadStatusDropdown(sh,h){
  try{const c=h.indexOf('Lead Status')+1;if(c<1)return;const rows=Math.max(sh.getMaxRows()-1,1),range=sh.getRange(2,c,rows,1);
@@ -106,7 +121,7 @@ function ensureLeadStatusDropdown(sh,h){
   console.log('Lead Status dropdown updated: '+STAGES.join(', '));
  }catch(e){console.log('Lead Status dropdown not updated: '+e.message);}
 }
-function syncReferrals(){const lock=LockService.getScriptLock();if(!lock.tryLock(10000))return;try{const sh=sheet(),h=headers(sh);ensureLeadStatusDropdown(sh,h);readSheetEdits(sh,h);writePending(sh,h);reconcileReferrals(sh,h);}finally{lock.releaseLock();}}
+function syncReferrals(){const lock=LockService.getScriptLock();if(!lock.tryLock(10000))return;try{const sh=sheet(),h=headers(sh);ensureLeadStatusDropdown(sh,h);const rc=reasonColumn(sh);readSheetEdits(sh,h,rc);writePending(sh,h);reconcileReferrals(sh,h,rc);}finally{lock.releaseLock();}}
 function installReferralSync(){ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()==='syncReferrals').forEach(t=>ScriptApp.deleteTrigger(t));ScriptApp.newTrigger('syncReferrals').timeBased().everyMinutes(5).create();syncReferrals();}
 
 // The live Database worksheet is already migrated. No schema-altering action is provided here.

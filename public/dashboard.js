@@ -6,10 +6,12 @@ import {series,renderTimeline,timelinePng} from '/usage-timeline.js';
 export function track(event,detail){clerkFetch('/api/track',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({event,detail})}).catch(()=>{});}
 const $=id=>document.getElementById(id);
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const labels={lead_created:'Lead Created',onboarded:'Lead Onboarded',business_started:'Business Started',already_in_system:'Existing Partner'};
+const labels={lead_created:'Lead Created',onboarding_in_progress:'Onboarding in Progress',onboarded:'Lead Onboarded',business_started:'Business Started',already_in_system:'Existing Partner',rejected:'Rejected'};
+const NOT_PAYABLE=new Set(['already_in_system','rejected']);
+const reasonOf=l=>stage(l)==='rejected'?(l.rejection_reason||''):'';
 let scope={type:'own'},leads=[],role='vh',active='overview',token='',shortReferralPath='';
 const leadName=l=>l.form_answers?.referredName||l.form_answers?.referred_name||'Unnamed partner';
-const stage=l=>l.stage_flags?.already_in_system===true?'already_in_system':l.stage_flags?.business_started===true?'business_started':l.stage_flags?.onboarded===true?'onboarded':'lead_created';
+const stage=l=>{const f=l.stage_flags||{};return f.rejected===true?'rejected':f.already_in_system===true?'already_in_system':f.business_started===true?'business_started':f.onboarded===true?'onboarded':f.onboarding_in_progress===true?'onboarding_in_progress':'lead_created';};
 function showTab(next){
  active=next;
  if(window.matchMedia('(max-width:780px)').matches){$('vhDashboardShell')?.classList.add('vh-sidebar-closed');const b=$('vhSidebarBackdrop');if(b)b.hidden=true;$('vhToggleSidebar')?.setAttribute('aria-expanded','false');}
@@ -64,10 +66,10 @@ function filterRow(admin){const f=colFilters,stageVal=$('vhStageFilter')?.value|
 function tableHead(admin,filters){return `<thead><tr>${admin?'<th>Lead ID</th><th>Created</th>':''}<th>Referred Partner</th><th>Referrer</th>${admin?'<th>VH Code</th>':''}<th>Lead Status</th><th>Duplicate Status</th><th>Referral Payout Status</th>${admin?'<th>First File Band / Grade</th>':''}<th></th></tr>${filters?filterRow(admin):''}</thead>`;}
 function tableBody(rows,admin,emptyText){
  const body=rows.map(l=>{
-  const st=stage(l);const css={lead_created:'created',onboarded:'onboarded',business_started:'business',already_in_system:'already'}[st];
+  const st=stage(l);const css={lead_created:'created',onboarding_in_progress:'progress',onboarded:'onboarded',business_started:'business',already_in_system:'already',rejected:'rejected'}[st];const why=reasonOf(l);
   const adminPrefix=admin?`<td><strong>${esc(l.id.slice(0,8))}</strong></td><td>${esc(new Date(l.created_at).toLocaleDateString('en-IN'))}</td>`:'';
   const quality=admin?`<td><strong class="vh-quality">${esc(l.first_file_quality?.band||'—')}</strong><small>${esc(l.first_file_quality?.grade?'Grade '+l.first_file_quality.grade:'')}</small></td>`:'';
-  return `<tr>${adminPrefix}<td><strong>${esc(leadName(l))}</strong><small>${esc(referralAnswer(l,'referredEmail','referred_email'))}</small></td><td>${referrerCell(l)}</td>${admin?`<td>${esc(l.dsa_code)}</td>`:''}<td><span class="vh-badge ${css}">${esc(labels[st])}</span></td><td><span class="vh-duplicate ${l.duplicate_label==='Duplicate'?'duplicate':l.duplicate_label==='Maybe Duplicate'?'maybe':''}">${esc(l.duplicate_label||'New')}</span></td><td>${esc(l.referral_payout_generated||'Pending')}</td>${quality}<td><button type="button" class="vh-detail-btn" data-lead-id="${esc(l.id)}">Details</button></td></tr>`;
+  return `<tr>${adminPrefix}<td><strong>${esc(leadName(l))}</strong><small>${esc(referralAnswer(l,'referredEmail','referred_email'))}</small></td><td>${referrerCell(l)}</td>${admin?`<td>${esc(l.dsa_code)}</td>`:''}<td><span class="vh-badge ${css}">${esc(labels[st])}</span>${why?`<small class="vh-reason">${esc(why)}</small>`:''}</td><td><span class="vh-duplicate ${l.duplicate_label==='Duplicate'?'duplicate':l.duplicate_label==='Maybe Duplicate'?'maybe':''}">${esc(l.duplicate_label||'New')}</span></td><td>${esc(l.referral_payout_generated||'Pending')}</td>${quality}<td><button type="button" class="vh-detail-btn" data-lead-id="${esc(l.id)}">Details</button></td></tr>`;
  }).join('');
  return body||`<tr><td colspan="${admin?10:6}" class="vh-empty">${emptyText}</td></tr>`;}
 function table(rows,{filters=false}={}){const admin=role==='super_admin';
@@ -109,10 +111,10 @@ function updateMap(){const host=$('vhGeoMap');if(!host)return;const on=role==='s
 function render(data){
  headSig='';role=data.role||'vh';const un=$('vhUsageNav');if(un)un.hidden=!data.canViewUsage;scope=data.scope||{type:role==='super_admin'?'pan_india':'own'};leads=Array.isArray(data.leads)?data.leads:[];setupGeoFilters();
  // Derive a mutually exclusive split from authorized rows, also compatible with an older API response.
- const split={lead_created:0,onboarded:0,business_started:0,already_in_system:0};
+ const split=Object.fromEntries(Object.keys(labels).map(k=>[k,0]));
  for(const lead of leads)split[stage(lead)]++;
  $('vhTotalLeads').textContent=leads.length.toLocaleString('en-IN');
- $('vhStats').innerHTML=['lead_created','onboarded','business_started','already_in_system'].map(k=>`<div class="vh-stat"><span>${labels[k]}</span><strong>${split[k].toLocaleString('en-IN')}</strong><small>${k==='already_in_system'?'Not qualified for payout':'Current stage'}</small></div>`).join('');
+ $('vhStats').innerHTML=Object.keys(labels).map(k=>`<div class="vh-stat"><span>${labels[k]}</span><strong>${split[k].toLocaleString('en-IN')}</strong><small>${NOT_PAYABLE.has(k)?'Not qualified for payout':'Current stage'}</small></div>`).join('');
  $('vhRecent').innerHTML=table(leads.slice(0,5));
  $('vhReferralsHeading').textContent=role==='super_admin'?'All Referrals':'My Referrals';
  $('vhProfileRole').textContent=role==='super_admin'?(scope.type==='states'&&scope.states?.length?`Super Admin · ${scope.states.join(', ')}`:'Super Admin · All India'):role==='team'?'Team · Own DSA only':'Vertical Head · Own DSA only';
@@ -126,11 +128,11 @@ function showLead(id){
    ['Lead ID',l.id],['Created',new Date(l.created_at).toLocaleString('en-IN')],['VH Code',l.dsa_code],
    ['Referrer Name',referralAnswer(l,'referrerName','referrer_name')],['Referrer DSA Code',referrerCode(l)],
    ['Referrer Mobile',referralAnswer(l,'referrerMobile','referrer_mobile')],['Referrer Email',referralAnswer(l,'referrerEmail','referrer_email')],['Referrer City',referralAnswer(l,'referrerCity','referrer_city')],
-   ...referred,['Lead Status',labels[stage(l)]],['Duplicate Status',l.duplicate_label||'New'],
+   ...referred,['Lead Status',labels[stage(l)]],...(reasonOf(l)?[['Rejection Reason',reasonOf(l)]]:[]),['Duplicate Status',l.duplicate_label||'New'],
    ['Referral Payout Generated',l.referral_payout_generated||'Pending'],['Exact First File Amount',formatMoney(l.first_file_amount)],
    ['First File Business Band',l.first_file_quality?.band||'—'],['First File Grade',l.first_file_quality?.grade||'—'],
    ...Object.entries(l.form_answers||{}).filter(([k])=>!['referrerName','referrer_name','referrerDsaCode','referrer_dsa_code','referrerMobile','referrer_mobile','referrerEmail','referrer_email','referrerCity','referrer_city','referredName','referred_name','referredMobile','referred_mobile','referredEmail','referred_email','referredCity','referred_city'].includes(k)).map(([k,v])=>[k.replace(/([A-Z])/g,' $1'),typeof v==='object'?JSON.stringify(v):String(v)])
- ]:[['Lead ID',l.id],...referred,['Exact First File Amount',formatMoney(l.first_file_amount)]];
+ ]:[['Lead ID',l.id],...referred,['Lead Status',labels[stage(l)]],...(reasonOf(l)?[['Rejection Reason',reasonOf(l)]]:[]),['Exact First File Amount',formatMoney(l.first_file_amount)]];
  $('vhLeadDetails').innerHTML=pairs.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');$('vhLeadBackdrop').hidden=false;
 }
 function install(){if(window.__vhDashboardInstalled)return;window.__vhDashboardInstalled=true;
@@ -153,8 +155,8 @@ function install(){if(window.__vhDashboardInstalled)return;window.__vhDashboardI
  $('vhCopyLink').addEventListener('click',async()=>{track('link_copy');if(!token)return;await navigator.clipboard.writeText(shortReferralPath?`${location.origin}${shortReferralPath}`:`${location.origin}/form?ref=${encodeURIComponent(token)}`);$('vhCopyLink').textContent='Copied!';});
  $('vhExport').addEventListener('click',()=>{track('csv_export');
   const admin=role==='super_admin';
-  const fields=['Lead ID','Created At','VH Code','Referrer DSA Code','Referred Name','Referred Email','Lead Status','Duplicate Status','Referral Payout Generated','Exact First File Amount',...(admin?['First File Band','First File Grade','Referred City','Referred State','Referrer City','Referrer State']:[])];
-  const data=filteredLeads().map(l=>[l.id,l.created_at,l.dsa_code,referrerCode(l),leadName(l),referralAnswer(l,'referredEmail','referred_email'),labels[stage(l)],l.duplicate_label||'New',l.referral_payout_generated||'Pending',l.first_file_amount??'',...(admin?[l.first_file_quality?.band||'',l.first_file_quality?.grade||'',l.geo?.referred?.city||'',l.geo?.referred?.state||'Unmapped',l.geo?.referrer?.city||'',l.geo?.referrer?.state||'Unmapped']:[])]);
+  const fields=['Lead ID','Created At','VH Code','Referrer DSA Code','Referred Name','Referred Email','Lead Status','Rejection Reason','Duplicate Status','Referral Payout Generated','Exact First File Amount',...(admin?['First File Band','First File Grade','Referred City','Referred State','Referrer City','Referrer State']:[])];
+  const data=filteredLeads().map(l=>[l.id,l.created_at,l.dsa_code,referrerCode(l),leadName(l),referralAnswer(l,'referredEmail','referred_email'),labels[stage(l)],reasonOf(l),l.duplicate_label||'New',l.referral_payout_generated||'Pending',l.first_file_amount??'',...(admin?[l.first_file_quality?.band||'',l.first_file_quality?.grade||'',l.geo?.referred?.city||'',l.geo?.referred?.state||'Unmapped',l.geo?.referrer?.city||'',l.geo?.referrer?.state||'Unmapped']:[])]);
   const csv=[fields,...data].map(row=>row.map(x=>'"'+String(x??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');
   const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='NoBroker-Loans-Referrals.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
  });

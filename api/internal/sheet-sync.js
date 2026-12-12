@@ -6,6 +6,10 @@ import {numericAmount} from '../../lib/lead-quality.js';
 const max=100;
 const txt=x=>typeof x==='string'?x.trim():'';
 function authorized(req){const secret=process.env.SHEET_SYNC_SECRET;const got=String(req.headers['x-sync-secret']||'');return secret?.length>=32 && got && secureCompare(got,secret)}
+const LEGACY_STATUSES={'Already in System':'Existing Partner','Already Onboarded':'Existing Partner'};
+const LEAD_STATUSES=['Lead Created','Onboarding in Progress','Lead Onboarded','Business Started','Existing Partner','Rejected',...Object.keys(LEGACY_STATUSES)];
+const NON_PAYABLE={'Existing Partner':'Existing Partner','Rejected':'Rejected'};
+const REJECTION_REASONS=['Incorrect information','Duplicate entry','Invalid submission','Other'];
 export default async function handler(req,res){
  if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
  if(!authorized(req))return json(res,401,{error:'Unauthorized'});
@@ -54,22 +58,28 @@ export default async function handler(req,res){
       catch(e){return json(res,400,{error:e.message});}
     }
     const leadStatus=txt(req.body.leadStatus),firstFileStatus=txt(req.body.firstFileStatus),payout=txt(req.body.referralPayoutGenerated);
-    if(leadStatus&&!['Lead Created','Lead Onboarded','Business Started','Existing Partner','Already Onboarded','Already in System'].includes(leadStatus))return json(res,400,{error:'Invalid Lead Status'});
+    if(leadStatus&&!LEAD_STATUSES.includes(leadStatus))return json(res,400,{error:'Invalid Lead Status'});
+    const hasReason=Object.hasOwn(req.body,'rejectionReason'),rejectionReason=txt(req.body.rejectionReason);
+    if(hasReason&&rejectionReason&&!REJECTION_REASONS.includes(rejectionReason))return json(res,400,{error:'Invalid Rejection Reason'});
     if(firstFileStatus&&!['File Disbursed','Paid on FastPay'].includes(firstFileStatus))return json(res,400,{error:'Invalid First File Status'});
     if(payout&&!['Yes','No'].includes(payout))return json(res,400,{error:'Invalid referral payout status'});
-    // 'Existing Partner' (formerly 'Already in System' / 'Already Onboarded', both still accepted): the referred partner already exists in NoBroker Loans' records, so the
-    // referral is not qualified for payout. It replaces the progress stages.
-    const already=['Existing Partner','Already Onboarded','Already in System'].includes(leadStatus);
-    if(leadStatus){safeFlags.lead_created=true;safeFlags.already_in_system=already;safeFlags.onboarded=!already&&leadStatus!=='Lead Created';safeFlags.business_started=leadStatus==='Business Started';}
+    // Stage -> flags. 'Existing Partner' (formerly 'Already in System' / 'Already Onboarded') and 'Rejected'
+    // replace the progress stages and are never qualified for payout.
+    const canonical=LEGACY_STATUSES[leadStatus]||leadStatus;
+    const blocked=NON_PAYABLE[canonical]||'';
+    if(leadStatus){Object.assign(safeFlags,{lead_created:true,onboarding_in_progress:canonical==='Onboarding in Progress',
+      onboarded:['Lead Onboarded','Business Started'].includes(canonical),business_started:canonical==='Business Started',
+      already_in_system:canonical==='Existing Partner',rejected:canonical==='Rejected'});}
     if(firstFileStatus)safeExtra.first_file_status=firstFileStatus;
-    // Existing Partner leads are never payable: mark payout No, refuse Yes, and never silently undo a paid lead.
-    if(already||(!leadStatus&&payout==='Yes')){
+    if(hasReason)safeExtra.rejection_reason=rejectionReason;
+    // Non-payable leads: mark payout No, refuse Yes, and never silently undo a paid lead.
+    if(blocked||(!leadStatus&&payout==='Yes')){
       const cur=(await db('referral_leads',{filter:`id=eq.${encodeURIComponent(id)}&select=referral_payout_generated,stage_flags&limit=1`}))?.[0];
       if(!cur)return json(res,404,{error:'Lead not found'});
-      const isAlready=already||(!leadStatus&&cur.stage_flags?.already_in_system===true);
-      if(isAlready&&cur.referral_payout_generated==='Yes')return json(res,409,{error:'Payout already marked Yes; clear it before setting Existing Partner'});
-      if(isAlready&&payout==='Yes')return json(res,409,{error:'Existing Partner leads are not qualified for payout'});
-      if(already&&cur.referral_payout_generated!=='No')await db('referral_leads',{method:'PATCH',filter:`id=eq.${encodeURIComponent(id)}`,body:{referral_payout_generated:'No'},prefer:'return=minimal'});
+      const curBlocked=blocked||(!leadStatus&&(cur.stage_flags?.already_in_system===true?NON_PAYABLE['Existing Partner']:cur.stage_flags?.rejected===true?NON_PAYABLE['Rejected']:''));
+      if(curBlocked&&cur.referral_payout_generated==='Yes')return json(res,409,{error:'Payout already marked Yes; clear it before setting '+canonical});
+      if(curBlocked&&payout==='Yes')return json(res,409,{error:curBlocked+' leads are not qualified for payout'});
+      if(blocked&&cur.referral_payout_generated!=='No')await db('referral_leads',{method:'PATCH',filter:`id=eq.${encodeURIComponent(id)}`,body:{referral_payout_generated:'No'},prefer:'return=minimal'});
     }
     // Atomic, database-owned payout timestamp: never reset history on Yes -> No.
     if(payout){
