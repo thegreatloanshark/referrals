@@ -341,3 +341,7 @@ body.vh-active .vh-main{min-width:0}
 .vh-clickable tbody tr[data-scope-code],.vh-clickable tbody tr[data-scope-flyer]{cursor:pointer}
 .vh-clickable tbody tr:hover td{background:#fff7f7}.vh-row-sel td{background:#fdecee!important}
 .vh-usage-sub select{border:1px solid #e5e5e9;border-radius:8px;background:#fff;padding:9px 10px;font-size:13px}
+
+.vh-badge.progress{background:#eaf2ff;color:#2655a0}
+.vh-badge.rejected{background:#fdecec;color:#b42318}
+.vh-reason{display:block;margin-top:4px;color:#8a8f98;font-size:11px}
