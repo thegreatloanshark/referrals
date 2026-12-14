@@ -30,7 +30,7 @@ export const isPhotoFree = style => PHOTO_FREE_STYLES.includes(style);
 const RED='#D80000', DARK='#181818', WHITE='#FFFFFF', GOLD='#FFD700', PINK='#FFF1F2';
 // 10-digit Indian mobile -> '+91 98765 43210'; anything else is not printed.
 export function formatPhone(v){const d=String(v||'').replace(/\D/g,'').replace(/^91(?=\d{10}$)/,'');return /^[6-9]\d{9}$/.test(d)?`+91 ${d.slice(0,5)} ${d.slice(5)}`:'';}
-export function renderCreative(style,{c,hero,callout,cta,name,designation,photo,qrCode,logoBlock,contactLine=CONTACT_LINE,phone=''}){
+export function renderCreative(style,{c,hero,callout,cta,name,designation,photo,qrCode,logoBlock,contactLine=CONTACT_LINE,phone='',team=false}){
  if(![...PHOTO_FREE_STYLES,...PHOTO_STYLES].includes(style)) style='reward-medallion';
  const box=(x,y,w,h,r,color)=>{c.fillStyle=color;c.beginPath();c.roundRect(x,y,w,h,r);c.fill()};
  const circle=(x,y,r,color)=>{c.fillStyle=color;c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.fill()};
@@ -106,9 +106,11 @@ export function renderCreative(style,{c,hero,callout,cta,name,designation,photo,
   identityX=235;identityWidth=450;
  }
  fit(name,identityX,identityY,identityWidth,88,43,DARK,800);
- // Team flyers: the member's own name and their own contact number; no designation line.
+ // Team flyers: the member's own name, an optional "Team" line, then their own contact number.
  const phoneText=formatPhone(phone);
- if(designation===TEAM_DESIGNATION){if(phoneText)text(phoneText,identityX,1200,30,DARK,700,'left',identityWidth);}
+ if(team&&designation!==TEAM_DESIGNATION){if(phoneText)text(phoneText,identityX,1200,30,DARK,700,'left',identityWidth);}
+ else if(team){text(TEAM_DESIGNATION,identityX,phoneText?1168:1200,27,DARK,500,'left',identityWidth);
+  if(phoneText)text(phoneText,identityX,1214,28,DARK,700,'left',identityWidth);}
  else{text(DESIGNATIONS.includes(designation)?designation:'Vertical Head',identityX,phoneText?1168:1200,27,DARK,500,'left',identityWidth);
   if(phoneText)text(phoneText,identityX,1214,28,DARK,700,'left',identityWidth);}
  box(85,1240,610,85,16,RED);text(cta.toUpperCase(),390,1295,34,WHITE,800,'center',560);
