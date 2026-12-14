@@ -106,9 +106,9 @@ export function renderCreative(style,{c,hero,callout,cta,name,designation,photo,
   identityX=235;identityWidth=450;
  }
  fit(name,identityX,identityY,identityWidth,88,43,DARK,800);
- // Team flyers: the member's own name, 'Team' as the designation, then their own contact number.
+ // Team flyers: the member's own name and their own contact number; no designation line.
  const phoneText=formatPhone(phone);
- if(designation===TEAM_DESIGNATION){text(TEAM_DESIGNATION,identityX,phoneText?1168:1200,27,DARK,500,'left',identityWidth);if(phoneText)text(phoneText,identityX,1214,28,DARK,700,'left',identityWidth);}
+ if(designation===TEAM_DESIGNATION){if(phoneText)text(phoneText,identityX,1200,30,DARK,700,'left',identityWidth);}
  else{text(DESIGNATIONS.includes(designation)?designation:'Vertical Head',identityX,phoneText?1168:1200,27,DARK,500,'left',identityWidth);
   if(phoneText)text(phoneText,identityX,1214,28,DARK,700,'left',identityWidth);}
  box(85,1240,610,85,16,RED);text(cta.toUpperCase(),390,1295,34,WHITE,800,'center',560);
