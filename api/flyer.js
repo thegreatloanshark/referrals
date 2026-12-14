@@ -14,7 +14,7 @@ export default async function handler(req,res){
   const b=req.body||{};
   const id='f'+[...crypto.randomBytes(10)].map(x=>'abcdefghijklmnopqrstuvwxyz0123456789'[x%36]).join('');
   const style=/^[a-z0-9-]{1,40}$/i.test(String(b.style||''))?String(b.style):null;
-  const designation=['Vertical Head','Zonal Head','Regional Head','Team'].includes(b.designation)?b.designation:null;
+  const designation=['Vertical Head','Zonal Head','Regional Head','Team','Team (blank)'].includes(b.designation)?b.designation:null;
   await db('referral_flyers',{method:'POST',body:{id,dsa_code:viewer.dsaCode,style,headline:small(b.headline),callout:small(b.callout),cta:small(b.cta),designation,device:deviceOf(req)},prefer:'return=minimal'});
   await logUsage(viewer.dsaCode,'flyer_download',req,id);
   return json(res,200,{id});
