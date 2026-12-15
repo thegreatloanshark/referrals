@@ -9,7 +9,7 @@ function authorized(req){const secret=process.env.SHEET_SYNC_SECRET;const got=St
 const LEGACY_STATUSES={'Already in System':'Existing Partner','Already Onboarded':'Existing Partner'};
 const LEAD_STATUSES=['Lead Created','Onboarding in Progress','Lead Onboarded','Business Started','Existing Partner','Rejected',...Object.keys(LEGACY_STATUSES)];
 const NON_PAYABLE={'Existing Partner':'Existing Partner','Rejected':'Rejected'};
-const REASON_MAX=100; // Rejection Reason is free text typed in the Sheet
+const REASON_MAX=150; // Rejection Reason is free text typed in the Sheet
 export default async function handler(req,res){
  if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
  if(!authorized(req))return json(res,401,{error:'Unauthorized'});

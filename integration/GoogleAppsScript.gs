@@ -5,7 +5,7 @@
 const FIXED = ['Lead ID','VH Code','VH Name','Referrer Name','Referrer DSA Code','Referrer Mobile','Referrer Email','Referrer City','Referred Name','Referred Mobile','Referred Email','Referred City','Lead Status','First File Amount (INR)','First File Status','Referral Payout Generated','Last Updated','Total Timeline','Duplicate Label','Original Lead ID','Created At','Token Fingerprint','Landing URL','Consent','UTM Source','UTM Medium','UTM Campaign','UTM Content','UTM Term'];
 const STAGES=['Lead Created','Onboarding in Progress','Lead Onboarded','Business Started','Existing Partner','Rejected'];
 // Optional operator column, created automatically to the right of the existing columns. Shown to the VH for Rejected leads.
-const REASON_HEADER='Rejection Reason',REASON_MAX=100; // free text, no dropdown
+const REASON_HEADER='Rejection Reason',REASON_MAX=150; // free text, no dropdown
 const LEGACY_STAGES={'Already in System':'Existing Partner','Already Onboarded':'Existing Partner'}; // old names, converted in the Sheet on the next sync
 const FILE_STATUSES=['File Disbursed','Paid on FastPay'];
 function prop(k){const v=PropertiesService.getScriptProperties().getProperty(k);if(!v)throw Error('Missing Script Property '+k);return v;}
@@ -18,9 +18,9 @@ function leadStatus(lead){const f=lead.stage_flags||{};return f.rejected?'Reject
 // 1-based column of 'Rejection Reason'; adds it (with its dropdown) after the last used column if missing.
 function reasonColumn(sh){const last=Math.max(sh.getLastColumn(),FIXED.length);const h=sh.getRange(1,1,1,last).getDisplayValues()[0];let c=h.indexOf(REASON_HEADER)+1;
  if(!c){c=last+1;if(c>sh.getMaxColumns())sh.insertColumnsAfter(sh.getMaxColumns(),c-sh.getMaxColumns());sh.getRange(1,c).setValue(REASON_HEADER);console.log('Added column '+REASON_HEADER+' at column '+c);}
- // Free-text column, no dropdown: replace any dropdown with a 100-character limit (only touches the Sheet when needed).
+ // Free-text column, no dropdown: replace any dropdown with a character limit (only touches the Sheet when needed).
  try{const cur=sh.getRange(2,c).getDataValidation();
-  if(!cur||cur.getCriteriaType()!==SpreadsheetApp.DataValidationCriteria.CUSTOM_FORMULA){
+  if(!cur||cur.getCriteriaType()!==SpreadsheetApp.DataValidationCriteria.CUSTOM_FORMULA||!String(cur.getCriteriaValues()[0]).endsWith('<='+REASON_MAX)){
    const a1=sh.getRange(2,c).getA1Notation().replace(/\d+$/,'');
    sh.getRange(2,c,Math.max(sh.getMaxRows()-1,1),1).setDataValidation(SpreadsheetApp.newDataValidation().requireFormulaSatisfied('=LEN('+a1+'2)<='+REASON_MAX).setAllowInvalid(false).setHelpText('Type the rejection reason (max '+REASON_MAX+' characters).').build());
    console.log('Rejection Reason set to free text (max '+REASON_MAX+' characters)');}
