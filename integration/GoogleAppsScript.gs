@@ -5,7 +5,7 @@
 const FIXED = ['Lead ID','VH Code','VH Name','Referrer Name','Referrer DSA Code','Referrer Mobile','Referrer Email','Referrer City','Referred Name','Referred Mobile','Referred Email','Referred City','Lead Status','First File Amount (INR)','First File Status','Referral Payout Generated','Last Updated','Total Timeline','Duplicate Label','Original Lead ID','Created At','Token Fingerprint','Landing URL','Consent','UTM Source','UTM Medium','UTM Campaign','UTM Content','UTM Term'];
 const STAGES=['Lead Created','Onboarding in Progress','Lead Onboarded','Business Started','Existing Partner','Rejected'];
 // Optional operator column, created automatically to the right of the existing columns. Shown to the VH for Rejected leads.
-const REASON_HEADER='Rejection Reason',REJECTION_REASONS=['Incorrect information','Duplicate entry','Invalid submission','Other'];
+const REASON_HEADER='Rejection Reason',REASON_MAX=100; // free text, no dropdown
 const LEGACY_STAGES={'Already in System':'Existing Partner','Already Onboarded':'Existing Partner'}; // old names, converted in the Sheet on the next sync
 const FILE_STATUSES=['File Disbursed','Paid on FastPay'];
 function prop(k){const v=PropertiesService.getScriptProperties().getProperty(k);if(!v)throw Error('Missing Script Property '+k);return v;}
@@ -18,9 +18,13 @@ function leadStatus(lead){const f=lead.stage_flags||{};return f.rejected?'Reject
 // 1-based column of 'Rejection Reason'; adds it (with its dropdown) after the last used column if missing.
 function reasonColumn(sh){const last=Math.max(sh.getLastColumn(),FIXED.length);const h=sh.getRange(1,1,1,last).getDisplayValues()[0];let c=h.indexOf(REASON_HEADER)+1;
  if(!c){c=last+1;if(c>sh.getMaxColumns())sh.insertColumnsAfter(sh.getMaxColumns(),c-sh.getMaxColumns());sh.getRange(1,c).setValue(REASON_HEADER);console.log('Added column '+REASON_HEADER+' at column '+c);}
- try{const cur=sh.getRange(2,c).getDataValidation(),vals=cur&&cur.getCriteriaType()===SpreadsheetApp.DataValidationCriteria.VALUE_IN_LIST?cur.getCriteriaValues()[0]:null;
-  if(!(vals&&vals.length===REJECTION_REASONS.length&&REJECTION_REASONS.every((s,i)=>vals[i]===s)))sh.getRange(2,c,Math.max(sh.getMaxRows()-1,1),1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(REJECTION_REASONS,true).setAllowInvalid(false).build());
- }catch(e){console.log('Rejection Reason dropdown not updated: '+e.message);}
+ // Free-text column, no dropdown: replace any dropdown with a 100-character limit (only touches the Sheet when needed).
+ try{const cur=sh.getRange(2,c).getDataValidation();
+  if(!cur||cur.getCriteriaType()!==SpreadsheetApp.DataValidationCriteria.CUSTOM_FORMULA){
+   const a1=sh.getRange(2,c).getA1Notation().replace(/\d+$/,'');
+   sh.getRange(2,c,Math.max(sh.getMaxRows()-1,1),1).setDataValidation(SpreadsheetApp.newDataValidation().requireFormulaSatisfied('=LEN('+a1+'2)<='+REASON_MAX).setAllowInvalid(false).setHelpText('Type the rejection reason (max '+REASON_MAX+' characters).').build());
+   console.log('Rejection Reason set to free text (max '+REASON_MAX+' characters)');}
+ }catch(e){console.log('Rejection Reason rule not updated: '+e.message);}
  return c;}
 function reasonValues(sh,rc,n){return n>0?sh.getRange(2,rc,n,1).getDisplayValues().map(x=>String(x[0]).trim()):[];}
 function baseRow(lead,h){const a=lead.form_answers||{};const payout=lead.referral_payout_generated||'';const fileStatus=lead.sheet_extra?.first_file_status||'';const start=Date.parse(lead.created_at||'');const end=Date.parse(lead.referral_payout_generated_at||'');const days=Number.isFinite(start)&&Number.isFinite(end)&&payout==='Yes'?Math.max(0,Math.floor((end-start)/86400000)):'';const m={
@@ -50,7 +54,7 @@ function readSheetEdits(sh,h,rc){
   const data={};if(status)data.leadStatus=status;if(firstStatus)data.firstFileStatus=firstStatus;
   if(payout)data.referralPayoutGenerated=payout;
   if(amount)data.firstFileAmount=amount;
-  const reason=reasons[i]||'';if(reason&&!REJECTION_REASONS.includes(reason))throw Error('Invalid Rejection Reason for '+id);
+  const reason=String(reasons[i]||'').trim();if(reason.length>REASON_MAX)throw Error('Rejection Reason longer than '+REASON_MAX+' characters for '+id);
   if(reason||status==='Rejected')data.rejectionReason=reason;
   const hash=fingerprint(data),k='v15entry_'+id;if(props.getProperty(k)===hash)return;
   api('update',Object.assign({leadId:id},data));props.setProperty(k,hash);
@@ -103,7 +107,7 @@ function reconcileReferrals(sh,h,rc){
  if(append.length)sh.getRange(nextLeadRow(sh),1,append.length,h.length).setValues(append);
  if(rc){const want=new Map(leads.filter(l=>l?.stage_flags?.rejected&&l.sheet_extra?.rejection_reason).map(l=>[l.id,l.sheet_extra.rejection_reason]));
   if(want.size){const m=sh.getLastRow()-1,ids=m>0?sh.getRange(2,1,m,1).getDisplayValues():[],rs=reasonValues(sh,rc,m);
-   ids.forEach((r,i)=>{const w=want.get(String(r[0]).trim());if(w&&!rs[i]&&REJECTION_REASONS.includes(w)){sh.getRange(i+2,rc).setValue(w);fixed++;}});}}
+   ids.forEach((r,i)=>{const w=want.get(String(r[0]).trim());if(w&&!rs[i]){sh.getRange(i+2,rc).setValue(w);fixed++;}});}}
  const unknownRows=[];idx.forEach((i,id)=>{if(!known.has(id))unknownRows.push(i+2);});
  const report='Reconcile: '+leads.length+' leads in Supabase; re-added '+append.length+' missing row(s); repaired '+fixed+' cell(s)'+
   (unknownRows.length?'; Lead ID not in Supabase at rows '+unknownRows.join(', '):'')+

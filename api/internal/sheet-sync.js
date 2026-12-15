@@ -9,7 +9,7 @@ function authorized(req){const secret=process.env.SHEET_SYNC_SECRET;const got=St
 const LEGACY_STATUSES={'Already in System':'Existing Partner','Already Onboarded':'Existing Partner'};
 const LEAD_STATUSES=['Lead Created','Onboarding in Progress','Lead Onboarded','Business Started','Existing Partner','Rejected',...Object.keys(LEGACY_STATUSES)];
 const NON_PAYABLE={'Existing Partner':'Existing Partner','Rejected':'Rejected'};
-const REJECTION_REASONS=['Incorrect information','Duplicate entry','Invalid submission','Other'];
+const REASON_MAX=100; // Rejection Reason is free text typed in the Sheet
 export default async function handler(req,res){
  if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
  if(!authorized(req))return json(res,401,{error:'Unauthorized'});
@@ -60,7 +60,7 @@ export default async function handler(req,res){
     const leadStatus=txt(req.body.leadStatus),firstFileStatus=txt(req.body.firstFileStatus),payout=txt(req.body.referralPayoutGenerated);
     if(leadStatus&&!LEAD_STATUSES.includes(leadStatus))return json(res,400,{error:'Invalid Lead Status'});
     const hasReason=Object.hasOwn(req.body,'rejectionReason'),rejectionReason=txt(req.body.rejectionReason);
-    if(hasReason&&rejectionReason&&!REJECTION_REASONS.includes(rejectionReason))return json(res,400,{error:'Invalid Rejection Reason'});
+    if(hasReason&&(rejectionReason.length>REASON_MAX||/[\u0000-\u001f]/.test(rejectionReason)))return json(res,400,{error:'Rejection Reason must be one line of at most '+REASON_MAX+' characters'});
     if(firstFileStatus&&!['File Disbursed','Paid on FastPay'].includes(firstFileStatus))return json(res,400,{error:'Invalid First File Status'});
     if(payout&&!['Yes','No'].includes(payout))return json(res,400,{error:'Invalid referral payout status'});
     // Stage -> flags. 'Existing Partner' (formerly 'Already in System' / 'Already Onboarded') and 'Rejected'
