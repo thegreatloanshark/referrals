@@ -1,0 +1,26 @@
+{
+  // Cloudflare Worker for the NoBroker Loans referral portal (replaces vercel.json).
+  // Secrets (CLERK_SECRET_KEY, SUPABASE_SECRET_KEY, REFERRAL_SIGNING_SECRET, SHEET_SYNC_SECRET, ...) are set in the
+  // Cloudflare dashboard or with `wrangler secret put`; keep_vars stops deploys from wiping dashboard variables.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "referrals",
+  "main": "worker/index.js",
+  "compatibility_date": "2025-09-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "keep_vars": true,
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "none",
+    "run_worker_first": ["/api/*", "/r/*"]
+  },
+  // Public, non-secret settings. The four secrets are added in Cloudflare (Settings -> Variables and Secrets).
+  "vars": {
+    "REFERRAL_PUBLIC_ORIGIN": "https://referrals.nbloans.workers.dev",
+    "CLERK_PUBLISHABLE_KEY": "pk_test_b3JnYW5pYy1qZW5uZXQtMjMyNi5jbGVyay5hY2NvdW50cy5kZXYk",
+    "SUPABASE_URL": "https://evsmmzkgyuxajoqvdnnj.supabase.co",
+    "VH_DIRECTORY_SOURCE": "supabase"
+  },
+  "observability": { "enabled": true }
+}
