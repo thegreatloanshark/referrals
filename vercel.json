@@ -1,61 +1,9 @@
 {
-  "cleanUrls": true,
-  "trailingSlash": false,
   "redirects": [
     {
-      "source": "/landing",
-      "destination": "/",
-      "permanent": true
-    }
-  ],
-  "rewrites": [
-    {
-      "source": "/r/:short",
-      "destination": "/api/referral-redirect?short=:short"
-    },
-    {
-      "source": "/",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/vh-only",
-      "destination": "/vh-only.html"
-    },
-    {
-      "source": "/form",
-      "destination": "/form.html"
-    },
-    {
-      "source": "/sign-up",
-      "destination": "/sign-up.html"
-    }
-  ],
-  "headers": [
-    {
-      "source": "/form",
-      "headers": [
-        {
-          "key": "X-Robots-Tag",
-          "value": "noindex, nofollow, noarchive, nosnippet"
-        },
-        {
-          "key": "Cache-Control",
-          "value": "no-store"
-        }
-      ]
-    },
-    {
-      "source": "/form.html",
-      "headers": [
-        {
-          "key": "X-Robots-Tag",
-          "value": "noindex, nofollow, noarchive, nosnippet"
-        },
-        {
-          "key": "Cache-Control",
-          "value": "no-store"
-        }
-      ]
+      "source": "/:path*",
+      "destination": "https://nb-referrals.nbloans.workers.dev/:path*",
+      "permanent": false
     }
   ]
 }
