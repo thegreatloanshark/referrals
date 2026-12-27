@@ -2,4 +2,4 @@ User-agent: *
 Disallow: /form
 Disallow: /form.html
 Disallow: /api/
-Sitemap: https://referrals.nbloans.workers.dev/sitemap.xml
+Sitemap: https://nb-referrals.nbloans.workers.dev/sitemap.xml
