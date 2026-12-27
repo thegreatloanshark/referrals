@@ -1,4 +1,5 @@
-import QRCode from 'qrcode';
+// Server build of qrcode (its browser build has no toBuffer); works on Node and Cloudflare Workers (nodejs_compat).
+import QRCode from 'qrcode/lib/server.js';
 import {verifyToken,rosterByCode,easyQrSlug,json} from '../lib/security.js';
 import {ownFlyer} from '../lib/usage.js';
 export default async function handler(req,res){

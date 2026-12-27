@@ -4,14 +4,17 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vercel dev"
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
   },
   "engines": {
     "node": ">=20"
   },
   "dependencies": {
-    "qrcode": "^1.5.4",
-    "@clerk/backend": "^2.0.0"
+    "@clerk/backend": "^2.0.0",
+    "qrcode": "^1.5.4"
   },
-  "devDependencies": {}
+  "devDependencies": {
+    "wrangler": "^4.177.0"
+  }
 }
