@@ -25,7 +25,11 @@ export default async function handler(req,res){
   if(action==='pull'){
     const jobs=await db('referral_sync_jobs',{filter:`select=lead_id,sync_version&state=in.(pending,failed)&order=updated_at.asc&limit=${max}`});
     const result=[];
-    for(const j of jobs||[]){const lead=(await db('referral_leads',{filter:`id=eq.${encodeURIComponent(j.lead_id)}&select=*&limit=1`}))?.[0];if(lead)result.push({lead,version:j.sync_version});}
+    // One query for all pending leads: Cloudflare allows ~50 outbound requests per invocation.
+    const ids=(jobs||[]).map(j=>j.lead_id).filter(id=>/^[a-f0-9-]{36}$/i.test(id));
+    const leads=ids.length?await db('referral_leads',{filter:`id=in.(${ids.join(',')})&select=*`}):[];
+    const byId=new Map((leads||[]).map(l=>[l.id,l]));
+    for(const j of jobs||[]){const lead=byId.get(j.lead_id);if(lead)result.push({lead,version:j.sync_version});}
     return json(res,200,{rows:result});
   }
   if(action==='snapshot'){
